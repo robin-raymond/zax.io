@@ -645,12 +645,106 @@ if outer {
 }
 ```
 
+The permission reaches through any number of nested scopes. It stops at the
+next nested declaration of the same name. That declaration can be hidden in
+turn only if it is also declared `shadowable`:
+
+```zax
+Point shadowable :: type {
+}
+
+namespace A {
+  namespace B {
+    Point :: type {        // valid: two levels down, with no Point in between
+    }
+    namespace C {
+      Point :: type {      // error: B.Point is not shadowable
+      }
+    }
+  }
+}
+```
+
 The rule applies to ordinary lexical declarations that can be shadowed,
 including values, types, aliases, imports, and namespaces. A forward declaration
 and its completion are one declaration rather than shadowing. Overload groups use
 category-specific rules in their future owners, and flow labels are a separate
 category described under
 [flow labels and the ordinary namespace](#flow-labels-and-the-ordinary-namespace).
+
+Namespaces nest too. A namespace member that hides a name declared in a
+containing namespace, or at the module root, needs permission from that outer
+declaration:
+
+```zax
+Point shadowable :: type {
+}
+
+namespace Drawing {
+  Point :: type {          // valid: the root Point permits shadowing
+  }
+}
+```
+
+The check does not depend on source order, so moving a file or a declaration
+can never make shadowing legal or illegal. A nested declaration written before
+the outer one needs the same permission:
+
+```zax
+namespace Drawing {
+  Point :: type {          // error: the root Point below is not shadowable
+  }
+}
+
+Point :: type {
+}
+```
+
+Hiding a name that denotes the same identity needs no permission, because the
+hidden name and the nearer name mean the same thing:
+
+```zax
+namespace Drawing {
+  Point :: type {
+  }
+}
+
+Point :: alias type Drawing.Point   // valid: both names denote one type
+```
+
+Because a forward and its completion are one declaration, `shadowable` may be
+written on either part, and repeating it on both is harmless:
+
+```zax
+Point shadowable :: forward type
+Point :: type {            // the permission written on the forward applies
+}
+```
+
+A namespace can be opened many times, so no single opening can grant permission
+to hide the namespace's name. To let nested scopes hide a namespace's name, forward the
+namespace with `shadowable`. The permission then reaches every scope nested in
+the one where the namespace is declared:
+
+```zax
+Io shadowable :: forward namespace
+
+namespace Io {
+}
+
+namespace Tools {
+  Io :: type {             // valid: the root Io permits shadowing
+  }
+}
+```
+
+Without the forward, `Tools.Io` is an error. Inside `Tools`, `Io` then means
+the local type, and `Module.Io` still reaches the namespace.
+
+A name exposed from another module carries no permission into your module, even
+if that module's own declaration is `shadowable`. To let your nested scopes hide
+one exposed name, forward it with `shadowable` before the exposure; see
+[shadowing an exposed name](namespaces-and-modules.md#shadowing-an-exposed-name).
 
 Once a name is shadowed, ordinary lookup no longer reaches it. Zax does not
 provide a general parent-scope or `..` lookup operator. A programmer who needs
@@ -667,6 +761,22 @@ namespace Utilities shadowable {
 `shadowable` permits this opening's body to introduce a declaration that hides
 the namespace's own unqualified name. It is not a property of the namespace
 identity and does not grant permission to hide unrelated outer declarations.
+
+The two places `shadowable` can appear for a namespace differ in how far the
+permission reaches. On an opening, it covers only that opening's body:
+
+```zax
+namespace Utilities shadowable {            // only this opening's body may hide Utilities
+  Utilities :: forward type
+}
+```
+
+On a forward of the namespace, it covers every nested scope, including the
+namespace's own openings:
+
+```zax
+Utilities shadowable :: forward namespace   // any nested scope may hide Utilities
+```
 The complete declaration/reopening rule is defined by
 [Zax namespaces and modules](namespaces-and-modules.md#self-name-shadow-permission-belongs-to-one-opening).
 
@@ -1150,7 +1260,10 @@ Structured cases remain distinguishable:
 
 Root availability is source-ordered. At a use, an ordinary root must already
 have been declared, exposed, or forwarded. The compiler does not search later
-source to rescue an unrecognized root.
+source to rescue an unrecognized root. In each file, that file's
+[`Local`](namespaces-and-modules.md#file-local-names-local) namespace is
+searched together with the module root, as one scope. Its names are found only
+in that file.
 
 Lookup examines lexical scopes from nearest to farthest. Declarations
 ineligible to the source are filtered before a scope is selected. If none
@@ -1158,11 +1271,14 @@ remain, lookup continues outward. Once a scope supplies one or more eligible
 declarations, lookup stops there and applies its ordinary unique, family, or
 ambiguity rules.
 
-Source order never breaks a tie. Several imported/exposed declarations may
-retain one spelling and remain ambiguous on demand, while two direct
-declarations in one scope are an immediate error unless an explicit category
-combines them. Complete namespace/import provenance and visibility behavior is
-defined by [Zax namespaces and modules](namespaces-and-modules.md).
+Source order never breaks a tie between candidates. A name is declared once in
+each scope. A second declaration of the same name is an error at that second
+declaration, whether it was written in this module or exposed from another one.
+The exceptions are declarations that combine on purpose: overloads, namespace
+reopening, and a forward with its completion. The same declaration reached by
+two routes is also only one declaration. The complete rules for exposed names,
+including namespaces with one name, are in
+[when names collide](namespaces-and-modules.md#when-names-collide).
 
 ### Naming intent
 
@@ -1246,6 +1362,7 @@ MyUnionAlias :: alias union MyUnion
 MyVariantAlias :: alias variant MyVariant
 activeHandler :: alias variable handler
 Tools :: alias namespace Module.SharedTools
+MathImport :: alias module Module.MyMathImport
 MyMapping :: alias reshape ExistingMapping
 ```
 
@@ -1260,8 +1377,14 @@ Each category preserves its target:
   family, including the same varying function slot and a
   [generic function family](generics.md#naming-a-generic);
 - `alias namespace` denotes the same namespace without granting reopening
-  authority; and
+  authority;
+- `alias module` denotes the same imported module instance; and
 - `alias reshape` denotes the same no-storage directional mapping.
+
+An alias of a module or namespace written without a name of its own, such as
+`:: alias module Foundation`, is an
+[exposure](namespaces-and-modules.md#exposing-an-imports-names): it makes the
+target's exported names available in the current scope.
 
 Functions are variables, so there is no separate `alias callable` form.
 `alias variable` creates no slot, capture, initialization, or compatible
@@ -2006,13 +2129,14 @@ MyUnionAlias :: alias union ExistingUnion
 MyVariantAlias :: alias variant ExistingVariant
 activeHandler :: alias variable handler
 Tools :: alias namespace Module.SharedTools
+MathImport :: alias module ModuleName
 MyMappingAlias :: alias reshape MyMapping
 MyCount :: identity admit expose type U32
 MyHandle :: identity restricted opaque type Integer
 MyMapping :: reshape {
   sourceName: destinationName:
 }
-ModuleName :: import Module.Definition
+ModuleName :: import Module.MyModuleDefinition
 TypeName :: forward type
 UnionName :: forward union
 VariantName :: forward variant
@@ -2122,8 +2246,9 @@ body behavior are defined by [Zax enums](enums.md).
 ### Forward anchors
 
 `forward` introduces a source-ordered name and declaration-category anchor before
-its direct declaration or exact alias is encountered. An unrecognized root is
-otherwise diagnosed without searching later source.
+its direct declaration, exact alias, or
+[exposure](namespaces-and-modules.md#exposing-an-imports-names) is encountered.
+An unrecognized root is otherwise diagnosed without searching later source.
 
 The available categories are:
 
@@ -2149,22 +2274,34 @@ is the root anchor.
 
 The forward supplies no body, value, layout, member set, function prototype,
 mapping, module instance, or initialization state. Dependent checks remain
-pending. The matching completion must have the same scope, name, and category
-and may be either a direct declaration or exact alias. `forward module`
-completes through one import. `forward partial` completes through one
-[partial](partials.md) declaration or exact `alias partial`. A partial
-declaration adds to the type it extends and never completes a forward of that
-type. When the extended type is still pending, for example behind a
-`forward module`, the partial's checks wait until the type completes.
+pending. The matching completion must have the same scope, name, and category.
+It may be a direct declaration, an exact alias, or a declaration supplied by an
+exposure. `forward module` completes through one import or one `alias module`.
+`forward partial` completes through one [partial](partials.md) declaration or
+exact `alias partial`. A partial declaration adds to the type it extends and
+never completes a forward of that type. When the extended type is still
+pending, for example behind a `forward module`, the partial's checks wait until
+the type completes.
+
+A forward states only what other code needs before the completion arrives: the
+category, so that lookup knows what kind of name it has found, and
+[`shadowable`](#shadowing), so that nested declarations elsewhere can be checked
+without waiting. Everything else, such as `final`, `varying`, other qualifiers,
+a prototype, or a layout, belongs to the completion.
 
 `forward union` and `forward variant` preserve their specialized categories.
 `alias union` and `alias variant` may respectively complete them. An ordinary
 `type`, `alias type`, enum, or alias to another category is a completion
 mismatch.
 
-Every forward must complete exactly once before module finalization. A matching
+Every forward must complete exactly once before module finalization. A forward
+written in a file's [`Local`](namespaces-and-modules.md#file-local-names-local)
+must be completed in that same file. A matching
 forward is legal even when no intervening source needed it; tooling may lint
-that redundancy. A named type does not need `forward` merely to refer to its own
+that redundancy, except for a forward that carries `shadowable`, which grants
+permission whether or not earlier source uses the name. A forward written after
+its completion is also legal and redundant. That happens, for example, when an
+importer has already injected a name that the library's own source forwards. A named type does not need `forward` merely to refer to its own
 name inside its body.
 
 Forwarding remains useful for out-of-order and mutually recursive names:
@@ -2250,7 +2387,12 @@ Node :: type {
 ```
 
 Mutually recursive named types can forward each required name. A completion
-never makes an already selected root retry lexical lookup.
+never makes an already selected root retry lexical lookup. The same holds for
+access: if a use has selected a forward and the completion turns out not to be
+accessible from that use, the use is an error. Lookup does not move on to
+another declaration with the same name. This matters wherever accessibility can
+differ within a module, as it already does for
+[type members](#bounded-private-eligibility).
 
 ### Anonymous recursive type syntax
 

@@ -219,7 +219,9 @@ A range never escapes the region it is written in:
 - **Included files.** A file brought in by source inclusion starts with the
   state in effect at the line that includes it. Placing directives before or
   after an inclusion controls what the included file starts with; the included
-  file's own ranges still end at its end.
+  file's own ranges still end at its end. The including file's `Local` names
+  do not carry into an included file, which has its own
+  [`Local`](namespaces-and-modules.md#file-local-names-local).
 - **Imports.** Directive state never crosses an `import`. An imported module
   starts from the language's defaults, or from a starting state its build
   configuration sets, and then applies its own source, never its importer's
@@ -383,7 +385,7 @@ directives.
 | `export` | Semantic control | Attached; range | [Namespaces and modules](namespaces-and-modules.md#exporting-with-directives) |
 | Panic controls (`panic`) | Unchecked promise when disabling | Attached; range | [Safety and analysis](safety-and-analysis.md#controlling-panic-checks) |
 | `verify` | Verification request: asks the named `x-` compiler to keep proving the `safe<...>` claim below | Attached to a `safe<...>{ }` enclosure | [Safety and analysis](safety-and-analysis.md#asking-a-compiler-to-verify-a-claim) |
-| `safe-verification` | Verification request: sets whether verification findings are off, lint, or errors, with a separate `wellformed=` level | Unattached inside an import statement's body, for that imported instance; range | [Safety and analysis](safety-and-analysis.md#how-loudly-findings-are-reported) |
+| `safe-verification` | Verification request: sets whether verification findings are off, lint, or errors, with a separate `wellformed=` level | Unattached at the start of an import statement's body, before any injected declaration, for that imported instance; range | [Safety and analysis](safety-and-analysis.md#how-loudly-findings-are-reported) |
 | `nothing-instance-default` | Semantic control | Attached to a module or namespace opening | [Nothing instances](nothing-instances.md#set-a-scoped-default) |
 | `align`, `reserve`, `void` | Semantic control; `void` is also an unchecked promise | Attached to a member; `reserve` unattached in a type body | [Type definitions](type-definitions.md#explicit-member-layout) |
 | `reorder` | Semantic control | Attached to a type definition | [Type definitions](type-definitions.md#member-order) |

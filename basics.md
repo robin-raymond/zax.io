@@ -430,7 +430,8 @@ current in
 
 ### Intrinsic Namespaces
 
-`Module` is the protected name of the current module instance's root. `Scalars`
+`Module` is the protected name of the current module instance's root. `Local`
+is each source file's protected root for names only that file can use. `Scalars`
 and protected short built-in names are available automatically; independent
 libraries still require import. Complete current behavior is defined by
 [Zax namespaces and modules](language/namespaces-and-modules.md).
@@ -444,7 +445,8 @@ This legacy target-selection spelling makes the intended execution environment
 explicit:
 
 ````zax
-:: import Module.System.Standard.Io
+Io :: import Module.System.Standard.IoDefinition
+:: alias module Io      // exposes Io's names, including out
 
 runApplication final [<execute=target>] : ()() = {
     out.writeLine("Hello world!")

@@ -468,6 +468,13 @@ into inheritance, runtime interface storage, a vtable, or implicit dynamic
 dispatch. A preferred route also cannot manufacture a whole-type contract or
 cause one to be inferred.
 
+The maintainer's direction for a `contract` form, a `satisfies` relation,
+generic types satisfying contracts, and an explicit, caller-written dynamic
+reference to a contract is preserved in
+[contracts and dynamic contract values](dynamic-contract-values.md). That
+dynamic form is explicit, so it does not conflict with the constraint against
+implicit dynamic dispatch.
+
 [Zax structural shapes and compatibility](../../language/structural-shapes-and-compatibility.md)
 supplies the accepted distinction among identity, direct and flattened shape,
 layout, operation permission, and whole-type conformance. Future contracts must

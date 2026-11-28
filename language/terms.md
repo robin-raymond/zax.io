@@ -617,6 +617,17 @@ compile-time value), or `compile` (always at compile time). It is written as
 `[<execute=...>]` after `final` and is part of the visible prototype. See
 [Zax compile-time code](compile-time-code.md#letting-a-function-decide-execution-policies).
 
+## Exposure
+
+An **exposure** is an alias of a module or namespace written without a name of
+its own, such as `:: alias module Foundation`. It declares, in the scope where
+it is written, one name for each declaration its target exports, as if an alias
+had been written for each. For an imported module, that means its explicit
+exports; for a namespace of your own module, every declaration in it. An
+exported namespace becomes a namespace of your own holding aliases. Exposed
+names collide like written ones, and an exposure is never exported. See
+[Zax namespaces and modules](namespaces-and-modules.md#exposing-an-imports-names).
+
 ## First construction
 
 **First construction** is `.=` applied to a place that is declared but still
@@ -642,10 +653,13 @@ and [Zax switch, case, and default](switch.md#labels-and-target-visibility).
 
 ## Forward anchor
 
-A **forward anchor** is a source-ordered promise that one name has a stated
-declaration category and will receive exactly one compatible direct or
-exact-alias completion. It fixes root lookup while leaving category-dependent
-facts pending. See
+A **forward anchor** is a promise, written before the name's declaration, that
+one name will be declared exactly once later with a stated category. The later
+completion has the same scope, name, and category. It is a direct declaration,
+an import for `forward module`, an exact alias, or a declaration supplied by an
+exposure. Source between the two can already name it, while checks that need
+the completed declaration wait. Besides the category, a forward may carry only
+`shadowable`. See
 [Zax declarations and bindings](declarations-and-bindings.md#forward-anchors).
 
 ## Forwarded result sequence
@@ -709,6 +723,14 @@ direct bridge. See
 An **identity type** is a distinct outer type based on an existing underlying
 type. Its declaration explicitly chooses admission and an exposed or opaque
 underlying surface. See [Zax identity types](identity-types.md).
+
+## Import definition
+
+An **import definition** is the type named after `import`. Its members describe
+what to import, and naming a type without the required members after `import`
+is an error. The definition may be a named type or an anonymous
+`:: type { ... }` written in place. It is not itself a module. See
+[Zax namespaces and modules](namespaces-and-modules.md#import-definitions).
 
 ## Import injection
 
@@ -853,6 +875,18 @@ declared `loan` is [pinned](#pinned-value). `loan` is never a by-value
 parameter's `via` stance and never appears in a
 [transfer list](#transfer-list). See
 [Zax transfer stances](transfer-stances.md#loan).
+
+## Local
+
+**`Local`** is the protected namespace that each source file has for names only
+that file can use. It acts as a second root for the file: lookup searches it
+together with the module root as one scope, so a `Local` name and a root name
+collide. Only the names are limited to the file. The declarations exist for the
+whole program: a value of a `Local` type can leave the file, and an alias
+written outside `Local` can give a declaration a module-wide name.
+`Local` is written only at a file's top level, is never exported, and does not
+carry into included files. See
+[Zax namespaces and modules](namespaces-and-modules.md#file-local-names-local).
 
 ## Minted implementation
 

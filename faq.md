@@ -129,7 +129,8 @@ weight := 0.0
 None of the keyword show up as highlighted:
 
 ````zax
-:: import Module.System.Types
+Types :: import Module.System.TypesDefinition
+:: alias module Types
 
 example :: type MyExample {
     value : Integer

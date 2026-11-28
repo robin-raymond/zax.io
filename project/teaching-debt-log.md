@@ -200,6 +200,38 @@ promotion. Revisit with the owner's teaching refresh.
 
 - **Provenance:** work item 041 cold read, 2026-11-26.
 
+### Older passages found by the work-item 042 cold reads
+
+Unchanged text near the sections 042 rewrote. Each is one concrete passage a
+cold reader could not follow; none was rewritten, because it lies outside the
+promotion. Revisit with the owner's teaching refresh.
+
+- **`language/namespaces-and-modules.md`, "Who may reopen a namespace" and
+  "Boundaries and maturity", and `language/declarations-and-bindings.md`,
+  "Forward anchors":** "reopening authority", "declaration/reopening
+  authority", and "open namespace authority" use discussion vocabulary. Say
+  who may write `namespace X {` for which namespace.
+- **`language/namespaces-and-modules.md`, "Import cycles":** describes open
+  design state rather than teaching ("Exact dependency work must decide whether
+  the cycle key uses…", "two versions of one repository are not yet
+  classified…", "This owner establishes only…"), and uses "cycle key" and
+  "owner" as jargon. Lead with what a programmer sees: which import chains are
+  errors, with the diamond as the valid contrast.
+- **`language/namespaces-and-modules.md`, "Including partials in an imported
+  type" and "Who may reopen a namespace":** "hook fulfillments", "grants", and
+  `intent<injected-partial-exposure>` are used without introduction. A
+  one-clause gloss or a link at first use would let a reader continue.
+- **`language/partials.md`, "Exposure fences", and `expose partial`:** both use
+  "exposure" for something unrelated to import exposure
+  (`:: alias module X`). The module owner now carries a one-line
+  disambiguation; the partials owner does not.
+- **`language/namespaces-and-modules.md`, "Diagnostics":** several entries are
+  too terse to tell what code produces them, for example "distinct generative
+  declarations with equal spelling or shape" and "missing or conflicting
+  explicit re-export", the latter naming a feature that is future work.
+
+- **Provenance:** work item 042 cold reads, 2026-11-27 and 2026-11-28.
+
 ### `language/pointers-and-arenas.md`
 
 #### Raw pointers

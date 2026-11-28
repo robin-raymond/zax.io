@@ -196,9 +196,12 @@ Module.Geometry.MyPointOps :: forward partial
 ```
 
 The forward says only that this name is a partial. Exactly one later partial
-declaration, or exact `alias partial`, completes it. Until then, a grant or an injection reference may
+declaration, or exact `alias partial`, completes it. Until then, a grant may
 already name it, and checks that depend on its additions wait for the
 completion, as with any [forward](declarations-and-bindings.md#forward-anchors).
+An import body is the exception: it can include a partial only after the
+partial's declaration, because
+[included storage must be complete at the import](#including-a-partial-through-an-import).
 
 An alias gives a partial another name:
 
@@ -499,6 +502,37 @@ The library's existing calls may now select the partial's overloads, and you
 cannot see the library's code to know whether they do. That is why this form
 always requires an acknowledgement, whether or not a redirect actually happens.
 Prefer `own partial` unless the library is meant to use your additions.
+
+The included storage must be complete by the end of the import statement,
+because code after that statement sees the type's final layout. Every member
+of an included partial must therefore have a complete type by then. Language
+types such as `String`, types from the library itself, and types from your own
+module or other imports that have completed before the import statement all
+qualify:
+
+```zax
+Library :: forward module
+MyTag :: forward type
+
+namespace MyNamespace {
+  MyTagging :: partial Library.MyCatalog {
+    tag : MyTag                      // MyTag's size is not known yet
+  }
+}
+
+Library :: import Module.LibraryDefinition {
+  Module.MyNamespace.MyTagging :: own partial   // error: MyTag completes only after the import
+}
+
+MyTag :: type {
+}
+```
+
+Declaring `MyTag` completely before the import fixes it. A member type from the
+library itself, such as `Library.Tag`, is always fine, because it completes as
+part of the same import. For the same reason, an import body cannot include a
+partial that has only been forwarded: the partial's members are not known
+until its declaration, which comes later.
 
 A few consequences:
 

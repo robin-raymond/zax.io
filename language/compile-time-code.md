@@ -773,7 +773,7 @@ fallback when an optional facility is absent:
 
 ```zax
 if compile !wellformed{ Module.UseComplexMath } {
-  UseComplexMath outward :: import Module.DefaultComplexMath
+  UseComplexMath outward :: import Module.DefaultComplexMathDefinition
 }
 ```
 
@@ -798,6 +798,25 @@ ok := wellformed{ increment(myCounter) }   // true: the call matches the prototy
 Code the payload itself creates is checked in full. A payload that names a
 generic instantiation checks that instantiation in full, body included; see
 [checking generic bodies](generics.md#checking-generic-bodies).
+
+A [forward](declarations-and-bindings.md#forward-anchors) declares a name before
+its full declaration, so a forwarded name already exists. A payload that does
+nothing but name a forwarded declaration, such as `wellformed{ MyBuffer }`
+below, is therefore `true`. A payload that needs
+what the completion supplies, such as a member or a size, waits until the
+forward completes:
+
+```zax
+MyBuffer :: forward type
+
+a := wellformed{ MyBuffer }          // true: the name exists
+b := wellformed{ MyBuffer.capacity } // answered once MyBuffer completes
+```
+
+If the forward is never completed, the uncompleted forward is the error. The
+earlier `true` was still the right answer, because the name did exist. This is
+why a module should not forward a name it tests for in an
+[injection fallback](namespaces-and-modules.md#inject-declarations-before-module-source).
 
 ### Warnings and intent
 

@@ -20,8 +20,8 @@ reading path.
 
 | Field | Value |
 | --- | --- |
-| Active work item | [042: Importation](work/042-importation.md) |
-| Next work number | `043` |
+| Active work item | [043: Contracts](work/043-contracts.md) |
+| Next work number | `044` |
 
 Agents receive either the handoff block or the rehydration block in chat. They
 must not proactively read either source file during normal work. Read them only

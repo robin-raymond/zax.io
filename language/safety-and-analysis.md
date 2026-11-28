@@ -1136,15 +1136,15 @@ instance gets its level inside the import statement that creates it,
 defaulting to `lint`:
 
 ```zax
-C :: import Module.CModule {
+C :: import Module.CDefinition {
   [<safe-verification=off>]                    // quiet for this whole instance of C
 }
 
-D :: import Module.DModule {
+D :: import Module.DDefinition {
   [<safe-verification=error, wellformed=error>]
 }
 
-E :: import Module.EModule                     // nothing written: lint, and lint inside wellformed
+E :: import Module.EDefinition                 // nothing written: lint, and lint inside wellformed
 ```
 
 - **The importer's choice applies to the whole instance.** A module's own
