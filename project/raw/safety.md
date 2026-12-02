@@ -7,7 +7,7 @@
 | Applies To | Unresolved safety guarantees, domain categories, and comparative safety input |
 | Owns | Preservation of unresolved guarantee categories, domain-specific safety pressure, and comparison material |
 | Does Not Own | Current safe-subset, proof, unsafe-permission, and contract-evolution behavior ([safety and analysis](../../language/safety-and-analysis.md)); or accepted unsafe syntax |
-| Source / Provenance | Work items `001`, `005`, `006`, `012`, `015`, `020`, and `032`; Zax purpose, lifecycle, invocation safety, optional unsafe-access, composition provenance, and general panic-contract pressure |
+| Source / Provenance | Work items `001`, `005`, `006`, `012`, `015`, `020`, `032`, `038` (the rejected warning for members `last` may have taken), and `040` (exclusive access and a provably safe contract); Zax purpose, lifecycle, invocation safety, optional unsafe-access, composition provenance, and general panic-contract pressure |
 
 Current general behavior has moved to
 [Zax safety and analysis](../../language/safety-and-analysis.md). This file
@@ -118,15 +118,48 @@ visibly take a resource is not itself a violation; `copy`, `move`, and `last`
 implementations may legally preserve more source state than their maximum
 authority permits.
 
+### Rejected: warnings for members `last` may have taken
+
+A type's `last` operation may take a member's resource out, leaving the old
+value fit only to be destroyed or replaced. Its destructor and replacement constructor
+(`+++ replacement`) must then handle that state. The compiler can see which
+members `last` transfers out, so it was proposed that it warn when a
+destructor or replacement constructor uses such a member without checking:
+
+```zax
++++ replacement final : ()(nextQuery : Query) = {
+  _.connection.resetSession()   // the proposed warning: last may have taken connection
+}
+```
+
+The type instead decides how it knows whether the resource is present, for
+example with its own method or a member that has a visible empty state:
+
+```zax
++++ replacement final : ()(nextQuery : Query) = {
+  if _.connection.wasTaken() {    // the type's own check; no warning proposed
+    _.connection .= PrivateConnection.open()
+  } else {
+    _.connection.resetSession()
+  }
+  _.query .= nextQuery
+}
+```
+
+*Rejected because:* how a type knows whether a resource is present is part of
+its design, and destructors already carry this responsibility without compiler
+aid. Reopen only with new programmer pressure, such as recurring defects of
+this kind that the type's own design cannot reasonably prevent.
+
 ## Composition-derived diagnostic pressure
 
 Current [composition](../../language/composition.md) distinguishes three
 immediate outer-provenance operations. Plain `outer cast` or outer-result `via`
 requires selected-contract proof and produces a non-optional result.
 `tracked outer cast` or `tracked via` performs the checked optional operation
-through the `outer tracked` capability. `unsafe outer cast` or `unsafe via`
-asserts unproved non-optional provenance. An `intent` acknowledgement cannot
-grant unsafe authority.
+through the `outer tracked` capability. Plain `outer cast` or `via` inside a
+`safe<exact-origin>{...}` claim vouches for unproved non-optional provenance.
+An `intent` acknowledgement cannot supply that claim.
 
 Future safety work must formalize the initial site-specific exact-origin proof
 candidate. At one cast site, every origin that can reach the operand must be the
@@ -144,35 +177,35 @@ work.
 
 Required source spelling must remain portable under the selected contract:
 
-- a mainline contract-required proof requires the safe unmarked form and makes a
-  redundant `unsafe` a hard error; deliberately retaining tracked optional
-  semantics requires `intent<redundant-outer-tracking>`;
-- without contract-required proof, plain `outer cast` is unavailable; checked
-  optional behavior requires `tracked outer cast`, while the unchecked
-  non-optional form still requires `unsafe` even when one compiler privately
-  proves the claim;
+- a mainline contract-required proof requires the plain unmarked form and makes
+  a redundant `safe<exact-origin>` claim a hard error; deliberately retaining
+  tracked optional semantics requires `intent<redundant-outer-tracking>`;
+- without contract-required proof, plain `outer cast` alone is unavailable;
+  checked optional behavior requires `tracked outer cast`, while the unchecked
+  non-optional form still requires the `safe<exact-origin>` claim even when
+  one compiler privately proves it;
 - a stronger compiler or shared extension may make that proof canonical only
   when source explicitly selects the extension contract; and
-- a proved-false plain or unsafe claim is invalid, while the checked tracked
+- a proved-false plain or claimed cast is invalid, while the checked tracked
   operation produces absence.
 
-Private stronger analysis may optimize or advise, but cannot silently change
-mainline source validity, require a redundant-tracking intent acknowledgement,
-or change the optional result shape of a tracked operation. The same matrix
-applies to outer-result provenance through ordinary, `tracked`, and
-`unsafe via`.
+Private stronger analysis may report that it can verify a claim, but cannot
+silently change mainline source validity, require a redundant-tracking intent
+acknowledgement, or change the optional result shape of a tracked operation.
+The same matrix applies to outer-result provenance through ordinary,
+`tracked`, and claimed `via`.
 
 The intent category acknowledges the selected-contract-proved redundancy and
 the optional tracked contract; it grants no provenance and does not force a
 physical metadata read. Future proof formalization must apply it at the portable
 source contract boundary rather than making it compiler-cleverness-dependent.
 
-Future safety and diagnostic work may decide whether deliberately choosing an
-unsafe form when an available `tracked outer cast` could express the same
+Future safety and diagnostic work may decide whether deliberately choosing a
+claimed form when an available `tracked outer cast` could express the same
 operation should require a dedicated intent acknowledgement or advisory
 diagnostic. That future policy must not make intent authorize provenance,
 change the tracked form's optional result, or turn a known-false relationship
-into a valid unsafe claim.
+into a valid claim.
 
 Future callable preconditions and postconditions add proof pressure:
 
@@ -279,16 +312,15 @@ check on every store. It must keep vacant pointers, absent optionals,
 unavailable function values, uninitialized storage, and ended lifetimes
 distinct in diagnostics.
 
-It must also distinguish certainty from suspicion. A compiler that proves an
-invalid Nothing write may reject it. When a pointer may flow into a later
-writer but invalidity is not proved, any standard unsafe responsibility likely
-belongs at that handoff or call boundary rather than on the eventual store.
-The provisional unsafe catalog records `possible-nothing-write` and
-`possible-nothing-read-trap`; the latter applies only to built-in trapping
-Nothing or a defined type selecting `= trap`.
-Whether stronger non-mandatory findings use standard compiler-dependent
-analysis, only language-defined cases, or `x-` extension diagnostics remains
-future safety/error design.
+Certainty and suspicion are now distinguished in current design. A compiler
+that proves an invalid Nothing access rejects it. Any other possibly vacant
+access through a tracked pointer needs proof or a `safe<pointer-presence>`
+claim at the dereferencing operation, as
+[Nothing instances](../../language/nothing-instances.md#possible-vacancy-needs-a-presence-claim)
+teaches. A compiler that proves more than the contract requires reports at a
+build-chosen level and never changes what compiles, as
+[safety and analysis](../../language/safety-and-analysis.md#asking-a-compiler-to-verify-a-claim)
+describes.
 
 ## Unchecked versus unsafe admission
 
@@ -330,6 +362,122 @@ inside a contract-qualified safe subset, how the assumption is audited, and
 which non-representability panic conditions the policy covers. Defined modular
 arithmetic remains the separate wrapping operator family.
 
+## Exclusive access and a provably safe contract
+
+### Two levels of safe code
+
+- **No `unsafe` at all,** chosen at compile time. Such code is safe apart from
+  logic errors, but only for the source compiled in that mode: the language's
+  own library and compiler remain trusted, as Rust's
+  `#![forbid(unsafe_code)]` covers one crate while its standard library uses
+  `unsafe`.
+- **`unsafe` allowed only in narrow, named, auditable places,** where a
+  programmer asserts that code is actually safe. An `unsafe` assertion says a
+  fact is true; it is a claim of safety made by a person instead of proved by
+  the compiler.
+
+### `exclusive`: a promise the compiler validates
+
+The maintainer's preferred direction for exclusive write access is an opt-in
+path meaning that while it exists, no other path may read or write the value,
+checked by lifetime analysis like Rust's `&mut`. It is not a lock. Code that
+does not use it keeps today's low friction.
+
+```zax
+// compiles in Zax today: two writable paths to one buffer
+send final : ()(buffer : Buffer mutable writable loan &) = {
+  notifySent()       // a callback resets the same buffer through another path
+  buffer.read()      // the buffer changed underneath
+}
+
+// illustrative only: no exclusive form exists
+send final : ()(buffer : Buffer mutable writable exclusive &) = {
+  notifySent()       // error if the callback can reach buffer through another path
+  buffer.read()
+}
+```
+
+Related options considered:
+
+- **Borrowing a writable view of an `immutable` value:** advised against.
+  `immutable` promises the value never changes for its whole lifetime, and
+  every reader may rely on it. The reverse already exists: an immutable value
+  may be built from mutable storage over which the compiler proves exclusive
+  authority.
+- **A runtime lock wrapper,** like `Mutex` or `RefCell`: complementary, for
+  threads and dynamic sharing. Its reentrancy failure should be a defined
+  error, not silent corruption.
+
+### Three reentrancy cases
+
+1. **Mutation while access is held throughout.** An exclusive path prevents it.
+2. **Lifetime around relocation.** Holding a view while the array relocates:
+
+   ```zax
+   values : Integer[0..] = [ 10, 20, 30 ]
+   view := values[0..2]
+   values.reserve(100)  // may relocate storage
+   inspect(view)        // compile-time error when known; otherwise a checked use that can panic
+   ```
+
+   Zax answers this partly at runtime today. Rust answers it at compile time
+   through exclusivity.
+3. **Access released and taken again around a call-out.** No borrow rule can
+   prevent it, because releasing is deliberate. Rust allows it too:
+
+   ```rust
+   fn send(state: &Rc<RefCell<Buffer>>, on_sent: impl FnOnce()) {
+       { state.borrow_mut().prepare(); }   // take access, then release it
+       on_sent();                          // the callback may reset the buffer
+       state.borrow().read();              // compiles; the data is gone
+   }
+   ```
+
+   It needs other tools: checking state again after calling out, not calling
+   out while an invariant is broken, state machines that make an in-progress
+   state explicit, or declared effects such as "this callback does not change
+   the buffer" (see [purity and effects](purity-and-effects.md)).
+
+### Exclusive access to array regions
+
+Handing disjoint regions of one array to different threads, as Rust's
+`split_at_mut` allows, needs the source array and overlapping views to be
+unable to reach a region while an exclusive view of it exists. A slice has no
+stance of its own, and `as` on a slice applies to its elements, so an
+exclusive view would need a kind word after `[]`, by analogy with `* unique`,
+and a separate way to hand itself over:
+
+```zax
+// illustrative: no exclusive views exist
+window : MyMessage mutable writable loan[] unique = messages[2..<5]
+other := messages[3..<6]      // nothing forbids this overlap today,
+messages[3] = fresh()         // and the owner still reaches element 3
+```
+
+A plain `unique` slice is not enough: `unique` means one owner, not one path,
+and a slice owns nothing.
+
+### What a provably safe mode needs
+
+- a switch that forbids `unsafe`;
+- a contract that states what "safe" includes, where data-race freedom is
+  currently missing, because Zax has no `Send`/`Sync` equivalent or
+  exclusivity rule (immutability "is not a complete thread-safety
+  guarantee");
+- an explicit statement that defined panics count as safe outcomes, because
+  several Zax checks happen at runtime where Rust's happen at compile time.
+
+### The maintainer's position on complexity
+
+Programmers need to know only some of Zax's features to program. Most stances,
+qualifiers, and storage controls matter when building enduring libraries and
+tuning performance. The test is that the common path needs few concepts and
+the rest appear only when asked for. Some stance words are needed upfront
+because there is no default, which is a deliberate honesty.
+
+- **Reactivates:** threading work, which the maintainer intends to take up
+  once core aspects of the language are settled.
+
 ## Comparative input
 
 Rust is a comparison point, not an opponent.
@@ -349,7 +497,21 @@ Preserve investigation of:
 - AI-assisted analysis as broad but probabilistic support rather than a
   deterministic guarantee; and
 - CHERI-style pointer capabilities and their limits around temporal lifetime,
-  concurrency, resources, and logic.
+  concurrency, resources, and logic;
+- Rust preventing mutation while a borrow is active but not a stale assumption
+  carried across a call-out, where its protection is that sharing is visible
+  in the types;
+- bypassing a type's process as an encapsulation problem rather than a
+  mutability one;
+- C++ safe patterns being unchecked while Rust checks its patterns;
+- Swift enforcing exclusive access to variables statically where it can and at
+  runtime otherwise, which is close to `exclusive` with runtime-inclusive
+  proof, and Swift's costly late addition of data-race checking (`Sendable`),
+  which argues for settling thread safety before the rest of the language
+  hardens around its absence; and
+- runtime-checked proof guaranteeing no undefined behavior but not no crash,
+  so Zax should state which properties it proves at compile time and which it
+  checks at runtime.
 
 Future work must define Zax's promises first, then compare them carefully.
 

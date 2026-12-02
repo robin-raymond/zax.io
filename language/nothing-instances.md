@@ -108,7 +108,7 @@ MyCount :: identity admit expose type U32
 MyState :: type {
   count : Integer
   identityCount : MyCount
-  next : MyState *
+  next : MyState loan *
   choice : MyValue?
   callback : ()()
 }
@@ -150,19 +150,35 @@ MyArrayOwner :: type {
 ```
 
 Future array work may define narrower preparation without making zeroed backing
-into live elements. On targets unable to intercept the access, the missing trap
-has the undefined boundary described below.
+into live elements; a dynamically sized array, for example, might be prepared
+as empty. On targets unable to intercept the access, the missing trap has the
+undefined boundary described below.
+
+In summary, a compiler-prepared Nothing instance has:
+
+| Member form | Prepared value |
+| --- | --- |
+| Integer, fixed-point, floating-point, or other scalar with a default | Its default value |
+| Representation-trivial identity | Its underlying type's default |
+| Defined type with its own members | Its members prepared by these same rules |
+| Pointer | Vacant |
+| Optional | Absent |
+| Function value | Unavailable; calling it panics |
+| Array | None; access traps or panics where supported |
+
+A member form with no prepared value is accessed like a trapping Nothing
+instance.
 
 ### Trivial types still have Nothing instances
 
 Nothing behavior is not limited to aggregates:
 
 ```zax
-readMe final : (result : U8)(pointer : U8 *) = {
-  return pointer.
+readMe final : (result : U8)(pointer : U8 copy *) = {
+  return pointer.                  // copy *: the U8 it points to may be copied
 }
 
-writeMe final : ()(pointer : U8 *, value : U8) = {
+writeMe final : ()(pointer : U8 loan *, value : U8) = {
   pointer. = value
 }
 
@@ -420,53 +436,60 @@ ordinary final : ()() = {
 Postfix access binds first, so `?_.` instead dereferences `_` and applies the
 ordinary selected `?T` operation to the resulting value.
 
-`_` is pointer-shaped. `_.` supplies the dereferenced form. When an input
-expects `T *`, `_` is preferred; when an input expects `T`, mapping may use the
-automatic `_.` upgrade. Either form may be passed or returned, including a
-verified `self` result.
+`_` stands for the receiver, and `_.` names the same value explicitly. Passing
+`_` to a reference parameter lends the receiver, the way any receiver is lent
+in a version with no receiver stance. A `self` result is always a reference,
+so `return _` there returns the receiver itself.
+
+A raw pointer can't safely be made from `_`. The function can't see where its
+receiver came from, so the receiver might be the value a `unique` pointer owns,
+which allows no raw borrowers. Making a raw pointer from `_` therefore needs
+`unsafe`, exactly as making one from a reference parameter does:
 
 ```zax
 MyMappedValue :: type {
-  use private final : ()(
-    input : MyMappedValue *
-  ) unbound = {
-    print("pointer overload")
+  label : String
+
+  show private final : ()(input : MyMappedValue readonly loan &) unbound = {
   }
 
-  use private final : ()(
-    input : MyMappedValue &
-  ) unbound = {
-    print("reference overload")
-  }
-
-  takeValue private final : ()(
-    input : MyMappedValue
-  ) unbound = {
+  keepAddress private final : ()(input : MyMappedValue loan *) unbound = {
   }
 
   demonstrateMapping final once : ()() = {
-    MyMappedValue.use(_)
-    // Both overloads are viable, but exact MyMappedValue * is preferred.
+    // no receiver stance: _ is lent, so calls on the type can reach this version
+    MyMappedValue.show(_)          // fine: lends the receiver, on the type or on an instance
+    MyMappedValue.keepAddress(_)   // error outside unsafe: a raw pointer can't be made from _
 
     if ?_
-      MyMappedValue.takeValue(_) // expected MyMappedValue automatically uses _.
+      print(_.label)               // a member read: guarded, because on a call on the type
+                                   // _ is the Nothing instance
   }
 }
+
+MyMappedValue.demonstrateMapping()   // ?_ is false: only show runs
+value : MyMappedValue
+value.demonstrateMapping()           // ?_ is true: show runs, then the label is printed
 ```
 
-The overloaded `use(_)` call demonstrates preference: `_` can provide a
-reference through automatic dereference, but the exact pointer parameter wins.
-The programmer can always write `takeValue(_.)` when the dereference should be
-explicit. Automatic promotion does not add presence proof; the example guards
-the value path because it intends an ordinary instance.
+The `?_` guard is meaningful only in a version with no receiver stance. A call
+on the type lends the pinned Nothing instance, so it can reach only such a
+version; a version with a receiver stance is called only on real instances,
+where `?_` is always true. Lending the receiver to a reference parameter adds
+no presence proof either, so the example guards the member read because it
+intends an ordinary instance.
 
 An `unbound` function is different. It has no receiver slot at all, so `_` is
 unavailable rather than present or absent.
 
 ### Receiver stance is statically known
 
-A receiverless type call synthesizes a `copy`-stanced Nothing receiver before
-callable selection:
+A call on the type itself has no instance, so the compiler uses the type's
+Nothing instance as the receiver. The Nothing instance is a shared stand-in
+that is nobody's value, so it is pinned: nothing is ever built from it. A call
+on the type writes no stance and lends the Nothing instance, so it uses the
+version with no receiver stance. A version that declares any receiver stance,
+`copy` included, can't be called on the type:
 
 ```zax
 MyResource :: type {
@@ -481,13 +504,15 @@ resource : MyResource
 
 MyResource.inspect()
 (resource as last).consume()
-MyResource.consume() // error: receiverless copy cannot select exact last
+MyResource.consume() // error: the Nothing instance is pinned, and consume needs last
 ```
 
-No runtime rule changes `last` into `copy`. `MyResource.consume()` has no source
-receiver declaration and therefore offers `copy`; the instance-qualified call
-uses its actual receiver stance. An unstanced receiver declaration remains the
-ordinary fallback for the receiverless `copy` offer.
+The choice is made when the program is compiled. `MyResource.consume()` has no
+variable to write a stance on, so it cannot reach a version that requires
+`last`; the call on an instance uses the stance written on it, here
+`as last`. `inspect` has no receiver stance, so it lends its receiver and any
+call can use it, including a call on the type. See
+[receivers](transfer-stances.md#receivers).
 
 Aliases, forwarding, and bound callable values preserve whether they represent
 receiverless lookup or an installed instance receiver. They cannot erase that
@@ -658,9 +683,9 @@ owner : MyValue * unique = @
 reset owner
 ```
 
-It may release unique or shared ownership, a weak observation, an allocation
-schedule, or proved raw disposition authority. It is unavailable for an
-ordinary borrowed raw pointer that has no disposition authority.
+It may release unique or shared ownership, a weak observation, or the
+allocation an owning raw pointer (`* move` or `* last`) holds. It is an error on
+a borrowing raw pointer, which holds nothing to free.
 
 `vacate` only discards one raw address:
 
@@ -671,25 +696,15 @@ borrowed : MyValue * = value
 vacate borrowed
 ```
 
-It installs vacancy without disposing the target.
-
-Plain `vacate` requires proof that:
-
-- the pointer is raw and non-owning;
-- no declaration-attached disposition responsibility is being bypassed; and
-- discarding this address loses no required disposition authority.
-
-An opaque but potentially valid external relationship can accept explicit
-responsibility:
+It installs vacancy without disposing the target. On a borrowing raw pointer
+it is always safe, because no responsibility is lost. On an owning raw pointer
+it gives up the responsibility for freeing without freeing, so it must be
+written `unsafe vacate`:
 
 ```zax
-opaqueRaw : MyValue * = obtainOpaqueBorrow()
-unsafe vacate opaqueRaw
+rawOwner : MyValue * last = @
+unsafe vacate rawOwner   // the allocation is abandoned, or reclaimed later with unsafe cast as last
 ```
-
-This form is available only for raw pointers. A proved last usable address to a
-live open-ended allocation, or a scheduled raw pointer still carrying the live
-schedule, remains an error even under `unsafe`.
 
 Self-managing pointer roles always reject vacate:
 
@@ -704,27 +719,35 @@ legalize a guaranteed leak or corrupt ownership accounting.
 
 ## Pointer dereference is unchecked
 
-Postfix pointer dereference does not ordinarily test vacancy:
+Postfix pointer dereference generates no runtime vacancy test. Through an
+untracked `* unsafe` pointer, the compiler does not check vacancy at all:
 
 ```zax
-pointer : MyValue * = choosePointer()
-view : MyValue & = pointer.
+pointer : MyValue * unsafe = choosePointer()
+view : MyValue & = pointer.     // no check: if pointer is vacant, view reaches Nothing backing
 ```
 
 The reference binds to the selected target place. If `pointer` is vacant at
-runtime, it mechanically reaches `MyValue`'s Nothing backing. A reference has
-no separate vacancy state and never rebinds.
+runtime, the reference reaches `MyValue`'s Nothing backing. A reference has no
+separate vacancy state and never rebinds.
 
-When vacancy is statically certain, the compiler reports the misuse:
+Through a tracked pointer, the compiler requires proof or a
+`safe<pointer-presence>` claim before an access that might reach Nothing
+backing; see
+[possible vacancy needs a presence claim](#possible-vacancy-needs-a-presence-claim).
+Whether owning and managed pointers follow that tracked rule is future
+pointer-tracking work.
+
+When vacancy is statically certain, the compiler reports the misuse for any
+pointer:
 
 ```zax
 vacant : MyValue *
-view : MyValue & = vacant. // error: pointer is proved vacant
+view : MyValue & = vacant. // error: vacant is proved vacant
 ```
 
-Analysis is intentionally incomplete. A compiler may diagnose more certainly
-invalid uses as its analysis improves; source is not limited to mistakes every
-compiler can prove.
+A compiler that proves an access invalid with certainty reports it, even
+beyond what the language contract requires.
 
 After an unchecked runtime vacancy:
 
@@ -740,6 +763,27 @@ This is the narrow exception to the ordinary teaching that a reference cannot
 target Nothing. The reference representation itself is not nullable, and the
 reference still has one fixed backing place; unchecked pointer dereference may
 bind that place to special Nothing backing.
+
+### Making a pointer from `p.` is not a dereference
+
+Writing `p.` to make another pointer copies `p`'s address as it is. It touches
+no memory, so a trapping Nothing policy cannot fire, and a vacant `p` gives a
+vacant pointer rather than a pointer to the Nothing instance:
+
+```zax
+owner : MyType * last = @
+view : MyType * = owner.      // points at the same value owner points at
+
+reset owner                   // owner is now vacant
+borrowed : MyType * = owner.  // vacant too: no access, no trap
+use(owner.x)                  // error: owner is proved vacant here
+```
+
+Without this rule, `borrowed` would point at the Nothing stand-in and look like
+a real, non-vacant pointer. In ordinary code, test `?owner` first; the rule
+only makes the unchecked form behave sensibly. Borrowing through `p.` is
+taught in
+[pointers and arenas](pointers-and-arenas.md#borrowing-through-p).
 
 ## Hardware-assisted traps are not portable guarantees
 
@@ -767,13 +811,15 @@ compiler cannot promise universal interception.
 Writing compiler-provided Nothing backing is a contract violation:
 
 ```zax
-pointer : MyCounter * = chooseCounter()
-pointer.count = 1
+pointer : MyCounter * unsafe = chooseCounter()
+pointer.count = 1                // no check: a vacant pointer would write Nothing backing
 ```
 
-When analysis proves `pointer` vacant, the compiler reports an error. When it
-cannot prove the runtime state, Zax does not require a generated vacancy check
-on every store. Such checks would impose unacceptable cost on ordinary writes.
+When analysis proves `pointer` vacant, the compiler reports an error. Through
+a tracked pointer, a write that might reach Nothing backing needs proof or a
+`safe<pointer-presence>` claim. Either way, Zax does not require a generated
+vacancy check on every store; such checks would impose unacceptable cost on
+ordinary writes.
 
 Suitable target memory protection catches the write and enters panic. Without
 that hardware support, debug instrumentation may discover some violations, but
@@ -781,32 +827,60 @@ a missed write can corrupt shared Nothing backing or have undefined
 consequences. The programmer remains responsible for establishing ordinary
 target validity.
 
-The trapping policy deliberately chooses another tradeoff and requires a panic
-for dereference or access even when the target lacks a cheap hardware trap.
+The trapping policy chooses hardware trapping that enters panic. It cannot
+promise a panic for a read or write on a target without that hardware trap.
+What Zax can still check on such a target is a function call: calling a
+function that is not `once` with a Nothing receiver panics at entry, like a
+hidden assertion that `_` is valid. A `once` function is excluded because it
+is designed to run with the Nothing instance as its receiver. The check has
+its own independently selectable panic category, not yet named, so it can be
+disabled like other checks.
 
 A custom Nothing constructor may write its dedicated storage, and intended
 receiverless type calls may later mutate it through compatible declared
 qualifications. Accidental vacant-pointer access remains misuse even when the
 custom implementation contains the failure.
 
-### Possible write flow needs a future unsafe boundary
+### Possible vacancy needs a presence claim
 
-A proved write to compiler-provided Nothing is an error. Merely suspecting that
-a pointer may become vacant before a later write is different: writing through
-a pointer is not inherently unsafe, and the responsible source location may be
-the earlier call or handoff that exposes the pointer to a writer.
+An access the compiler proves reaches Nothing backing is an error. For a
+tracked pointer, any other access that might reach it needs proof that the
+pointer is not vacant, such as a preceding `?counter` test, or a
+`safe<pointer-presence>` claim:
 
-That uncertainty is a safety concern, not intent acknowledgement. Future
-safety/error work retains provisional `possible-nothing-write` and
-`possible-nothing-read-trap` catalog entries. It must define their exact trigger
-scenarios, placement, and whether stronger compiler-specific findings use
-standard behavior or explicitly namespaced extension diagnostics. Current
-source does not acquire a broad vanilla `unsafe` escape for every pointer write.
+```zax
+writeCount final : ()(counter : MyCounter writable loan &) = {
+  counter.count = 1                       // a reference: it cannot be vacant
+}
 
-The read category applies only when a possibly vacant pointer could reach a
-built-in type's canonical trapping Nothing or a defined type selecting
-`= trap`. Neither category disables an actual hardware trap or legalizes a
-proved vacant access.
+counter : MyCounter * = findCounter(id)   // vacant when id is unknown
+writeCount(counter.)                      // error: counter might be vacant here
+
+if ?counter {
+  writeCount(counter.)                    // fine: the test proves presence
+}
+
+safe<pointer-presence>{
+  writeCount(counter.)                    // you vouch counter is not vacant here
+}
+```
+
+The error and the claim belong at the operation that dereferences the pointer,
+here `counter.`, not inside `writeCount`, which receives a reference. The rule
+applies whatever the type's Nothing policy, including reads of prepared
+members that would otherwise return a default value. It depends only on what
+is visible in source, never on the target.
+
+A claim or a recognized `?counter` test establishes that `counter` is not
+vacant for later uses on the same path, until something could change the
+pointer: a reset, a reassignment, or a
+call that can write it. When every call path into a function passes a
+non-vacant pointer, the function's own accesses need no claim; once the
+function is compiled into a fixed exported interface, its callers can no
+longer be followed, and a possibly vacant access inside it is an error.
+
+This is a safety concern, not intent acknowledgement. A claim does not disable
+an actual hardware trap and cannot make a proved vacant access valid.
 
 ## Optional absence remains independent
 
@@ -837,7 +911,7 @@ Programmers and tools need to expose:
 - whether a member path has a prepared value, generated panic behavior, or a
   target-dependent trap;
 - receiverless versus instance-qualified call mode;
-- the synthesized receiverless `copy` stance;
+- the pinned Nothing receiver, which a call on the type lends;
 - static proof, unchecked access, required panic, or optional debug detection;
 - custom global initialization and synchronization;
 - capture disposition during function reset;
@@ -853,13 +927,15 @@ Representative diagnostics include:
 - use of legacy `Nothing` as a type;
 - type-qualified call to a non-`once` bound function;
 - `?_` in a non-`once` function;
-- receiverless call to an exact non-`copy` receiver;
+- a call on the type to a function whose every version declares a receiver
+  stance, which the pinned Nothing instance can't satisfy;
 - proved vacant pointer dereference or write;
 - unprepared or trapping Nothing access;
 - conflicting Nothing-policy directives on one namespace opening or module;
 - selected target cannot provide a requested trap capability;
 - incomplete custom Nothing preparation;
-- `vacate` on a managed or live scheduled pointer;
+- `vacate` on a managed pointer, or on an owning raw pointer without `unsafe`;
+- `reset` on a borrowing raw pointer;
 - `unsafe vacate` that would guarantee a leak;
 - reset through an ineligible function slot; and
 - raw cast whose represented Nothing is not valid for the destination.
@@ -880,7 +956,7 @@ Later work may refine representation and analysis while preserving:
 - compiler-prepared, hardware-capability trapping, and custom policy choices;
 - namespace-opening and module defaults that explicit type declarations
   override;
-- receiverless `once` calls using a `copy`-stanced Nothing receiver;
+- receiverless `once` calls lending a pinned Nothing instance;
 - pointer vacancy remaining distinct from optional absence and ownership;
 - unavailable function presence and lifecycle-aware reset;
 - unchecked pointer dereference with diagnostics for proved misuse;

@@ -223,10 +223,10 @@ the function runs, with an execution policy written after the declaration's
 name-side words, such as `final`:
 
 ```zax
-hashName final [<execute=folding>] : (result : U64)(name : String readonly &) = {
+hashName final [<execute=folding>] : (result : U64)(name : String readonly loan &) = {
 }
 
-buildSineTable final [<execute=compile>] : (result : Integer[])(size : Integer) = {
+buildSineTable final [<execute=compile>] : (result : Integer[0..])(size : Integer) = {
 }
 
 readPort final [<execute=runtime>] : (result : Byte)(port : U16) = {
@@ -495,7 +495,7 @@ A cycle is a diagnostic:
 
 ```zax
 myTableSize : Integer = 256
-myTable : Integer[] = buildSineTable(myTableSize)
+myTable : Integer[0..] = buildSineTable(myTableSize)
 
 myChecksum := compile sum(myTable)
 // The host world initializes myTableSize, then myTable, then runs sum.
@@ -516,7 +516,7 @@ mySeed : U64 = 0x9E3779B9
 
 MyRandom :: type {
   operator literal 'rand' final : (result : U64)(
-    payload : String immutable readonly final &
+    payload : String immutable readonly final loan &
   ) unbound = {
     mySeed = mix(mySeed, payload)   // a host-world write from a literal body
     return mySeed
@@ -666,7 +666,7 @@ There is no plain `size of`. `host` means the compiler host, the same
 environment that `CompilerHost.` names.
 
 ```zax
-makeBuffer$ final : (UseType : type)(result : Byte[])(count : Integer) = {
+makeBuffer$ final : (UseType : type)(result : Byte[0..])(count : Integer) = {
   return allocateBytes(count * active size of UseType)   // memory for whichever world runs this
 }
 
@@ -702,7 +702,7 @@ could travel far before it is used:
 
 ```zax
 entrySize final [<execute=compile>] : (result : Integer)(UseType : type) = {
-  return host size of UseType   // a build-machine fact, and the source says so
+  return host size of UseType   // a build-machine fact, stated explicitly by host
 }
 
 myEntrySize := entrySize(MyEntry)
@@ -773,7 +773,7 @@ fallback when an optional facility is absent:
 
 ```zax
 if compile !wellformed{ Module.UseComplexMath } {
-  UseComplexMath outward :: import Module.DefaultComplexMath
+  UseComplexMath outward :: import Module.DefaultComplexMathDefinition
 }
 ```
 
@@ -788,7 +788,7 @@ the functions it calls. Code that already exists is trusted to be checked on
 its own:
 
 ```zax
-increment final : ()(value : MyCounter writable &) = {
+increment final : ()(value : MyCounter writable loan &) = {
   value.cuont += 1     // a typo: reported as an error in increment itself
 }
 
@@ -798,6 +798,25 @@ ok := wellformed{ increment(myCounter) }   // true: the call matches the prototy
 Code the payload itself creates is checked in full. A payload that names a
 generic instantiation checks that instantiation in full, body included; see
 [checking generic bodies](generics.md#checking-generic-bodies).
+
+A [forward](declarations-and-bindings.md#forward-anchors) declares a name before
+its full declaration, so a forwarded name already exists. A payload that does
+nothing but name a forwarded declaration, such as `wellformed{ MyBuffer }`
+below, is therefore `true`. A payload that needs
+what the completion supplies, such as a member or a size, waits until the
+forward completes:
+
+```zax
+MyBuffer :: forward type
+
+a := wellformed{ MyBuffer }          // true: the name exists
+b := wellformed{ MyBuffer.capacity } // answered once MyBuffer completes
+```
+
+If the forward is never completed, the uncompleted forward is the error. The
+earlier `true` was still the right answer, because the name did exist. This is
+why a module should not forward a name it tests for in an
+[injection fallback](namespaces-and-modules.md#inject-declarations-before-module-source).
 
 ### Warnings and intent
 
@@ -824,6 +843,13 @@ an acknowledgement must contain it:
 ok := wellformed{ first <+> second }                                     // false if this join needs acknowledgement
 ok := wellformed{ intent<same-prefix-literal-join>{ first <+> second } } // checks the acknowledged form
 ```
+
+The answer follows the language contract alone, so it is the same on every
+compiler. A compiler that can prove more than the contract requires, for
+example that a `safe<...>` claim inside the payload is false or could be
+verified, reports that as a finding at a separate `wellformed` level, which
+defaults to `lint`; it never changes the answer. See
+[checks inside `wellformed`](safety-and-analysis.md#checks-inside-wellformed).
 
 ### Seeing why a check failed
 

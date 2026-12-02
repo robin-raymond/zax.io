@@ -66,8 +66,8 @@ It is independent from pointer ownership. See
 
 An **allocation policy** combines an allocation disposition with independent
 choices such as collection eligibility, object and control-block arenas, and
-control-block placement. Failure and open-ended raw behavior are selected by the
-exact `@` allocation form rather than by policy values.
+control-block placement. Failure behavior is selected by the exact allocation
+form, `@` or `@!`, rather than by policy values.
 
 See [Zax pointers, allocation, and arenas](pointers-and-arenas.md#allocation-forms).
 
@@ -135,9 +135,15 @@ alignment, and storage stability. One provider may serve several arrays; each
 array owns one unique handle for its backing region and independently manages
 its element lifetimes.
 
-The **resolved storage profile** records the provider type/instance and
-capabilities that affect one owning array's representation and operations.
-Storage does not change logical array identity. See
+The **resolved storage profile** records whether an owning array uses inline
+or provider-backed storage and, for a provider-backed array, the provider
+type/instance and capabilities that affect its representation and operations.
+Storage does not change logical array identity.
+
+An array with **inline storage** keeps its elements inside the array value
+itself, so it cannot hand its storage to another array. A
+**provider-backed** array holds a handle to a block a storage provider
+manages, and can hand that whole block over. See
 [Zax arrays and slices](arrays-and-slices.md#storage-strategies).
 
 ## Storage-erased array reference
@@ -154,12 +160,16 @@ layout or provider-specific APIs. See
 ## Slice and splice
 
 A **slice** is a non-owning descriptor over selected array element places. It
-owns no element and cannot widen beyond its current view.
+owns no element and cannot widen beyond its current view. A slice has no
+stance of its own: the stance written before `[]` is what it was given for
+each element, as in `MyMessage readonly loan[]`.
 
 A **splice** is bracket source containing inclusive `..` or half-open `..<`
 range components. It may produce a slice or another custom declared result.
 Direct splice assignment is one mixfix mutation rather than assignment through
-a hidden slice proxy. See [Zax arrays and slices](arrays-and-slices.md#slicing).
+a hidden slice proxy, and `take values[range]` is likewise one operation that
+removes the range and hands it on. See
+[Zax arrays and slices](arrays-and-slices.md#slicing).
 
 ## Binding
 
@@ -366,10 +376,11 @@ the optimizer did. See
 ## Compile-time input
 
 A **compile-time input** is an input whose argument must be known while
-compiling: a type argument, a `$` parameter, or a `[<constant>]` input. A
+compiling: a type argument, a `$` parameter, a `[<constant>]` input, or the
+number of arguments a [variadic parameter](#variadic-parameter) receives. A
 function with compile-time inputs is processed once for each distinct
 combination of compile-time arguments it receives.
-See [Zax generics](generics.md#two-forms-of-generic).
+See [Zax generics](generics.md#when-code-is-processed-once-per-input).
 
 ## Circumfix operator
 
@@ -387,10 +398,53 @@ Recognized forms and built-in availability are defined by the
 ## Constraint
 
 A **constraint** states which compile-time arguments a generic accepts. It is
-either a short-form `Boolean` function written in place of `type` or a
-`requires` clause. A `false` constraint makes a candidate not viable; it never
-describes what a generic body may use. See
+either a short form, a `Boolean` function or a contract name written in place
+of `type`, or a `requires` clause. A `false` constraint makes a candidate not
+viable; it never describes what a generic body may use. See
 [Zax generics](generics.md#constraints).
+
+## Abstract role and fulfill member
+
+An **abstract role** is a declaration that a type or contract lists for a
+containing type to supply, such as `onClose abstract : ()()`. A member declared
+with `fulfill`, as in `window fulfill : WindowParts`, is a **fulfill member**:
+the containing type must then **fulfill** each of the member type's roles with
+a declaration that names the role, such as
+`onClose final fulfill window : ()() = { }`. When a member is declared without
+`fulfill`, the container does not supply its type's roles. A role on a type
+creates no storage, implementation, or dispatch. See
+[Zax composition](composition.md#abstract-roles-and-explicit-fulfillment).
+
+## Contract
+
+A **contract** is a type-like declaration, `Name :: contract { ... }`, whose
+own functions may call or read its abstract roles. Because only a containing
+type can supply those roles, a contract value never exists outside a
+container. As a type, a contract appears only as the type of a fulfill member,
+as the type of an abstract role, or as the target of a reference or borrowing
+pointer to a fulfill member; a contract name can also be a generic constraint.
+A type **satisfies** a contract when it has exactly one fulfill member of that
+contract, directly or nested inside another of its contract fulfill members,
+that is visible everywhere the type is visible. "Contract" in this sense is distinct from ordinary phrases such as a
+callable's visible contract or the selected language contract for safety. See
+[Zax contracts](contracts.md).
+
+## Static and dynamic dispatch
+
+**Dispatch** is how code written for a contract calls or reads a particular
+container's fulfillments of the contract's roles. With **static dispatch**, the
+compiler builds a separate copy of that code for each concrete type, and the
+copy uses the fulfillments directly. With **dynamic dispatch**, one copy of the
+code is shared, and it finds the fulfillments through a **dispatcher**, a table
+for one container type and one contract; a dynamic reference or pointer holds
+the dispatcher, so it takes more space than an ordinary reference or pointer.
+The programmer writes the choice: `static` or `dynamic` on a contract fulfill
+member (except one that uses an outer contract's dispatch), `as static` or
+`as dynamic` when passing a value as a contract, and `static` or `dynamic`
+after `&` or `*` on a contract reference or pointer (except a parameter that
+lets the caller choose). Zax has no implicit dynamic dispatch. Dispatch is unrelated to a [binding](#binding) or
+a [callable binding kind](#callable-binding-kind). See
+[Zax contracts](contracts.md#static-and-dynamic-dispatch).
 
 ## Construction packet
 
@@ -479,16 +533,38 @@ recognizes a malformed or forbidden near miss that must be rewritten; an intent
 enclosure cannot make it valid. See
 [Zax intent acknowledgements](intent-acknowledgements.md#non-acknowledgeable-intent-errors).
 
-## Declaration-attached raw allocation
+## Declared stance
 
-A **declaration-attached raw allocation** uses a raw pointer value while its
-destination declaration's life path independently schedules allocation
-disposition. Copying the raw address does not copy that schedule. An accepted
-terminal transfer leaves the source pointer vacant, so its later scheduled
-cleanup is a no-op.
+A **declared stance** is a transfer stance written in a declaration. It always
+says what may be built from that value. Where it is written decides whose value
+that is and who may write which stances on it: an [owner](#owner-and-borrower)
+of a `copy` value may write any stance, while a borrower may write only the
+stance it was given.
 
+```zax
+report : Report move
+// archive takes a Report by value
+archive(report)           // error: report may not be copied
+archive(report as move)   // fine
+```
+
+On a local, member, by-value parameter, or result, the stance governs later
+transfers from that value; a result's stance means the same inside the function
+and for the caller. What a call must write for a by-value parameter is a
+separate stance written after it with `via`, as in `item : MyItem via move`. On
+a reference parameter, the stance before `&` says what the function may do to
+the caller's value; a call must write `as move`, `as last`, or `as deep` for a
+`move &`, `last &`, or `deep &` parameter, while a call with no stance can use a
+`loan &` or `copy &` one.
+
+These must always write their stance: reference, borrowing raw-pointer, and
+slice parameters; reference and slice results; members that are references,
+borrowing raw pointers, or slices; type aliases of references; and optional
+references. A local reference or slice bound to one visible value takes its
+stance from that value. An array or optional whose own stance is left out
+takes the stance of its elements or contained value. The compiler never applies a declared stance to a use on your behalf.
 See
-[Zax pointers, allocation, and arenas](pointers-and-arenas.md#scheduled-raw-allocations).
+[Zax transfer stances](transfer-stances.md#declaring-stances).
 
 ## Confusable-form intent error
 
@@ -584,6 +660,17 @@ compile-time value), or `compile` (always at compile time). It is written as
 `[<execute=...>]` after `final` and is part of the visible prototype. See
 [Zax compile-time code](compile-time-code.md#letting-a-function-decide-execution-policies).
 
+## Exposure
+
+An **exposure** is an alias of a module or namespace written without a name of
+its own, such as `:: alias module Foundation`. It declares, in the scope where
+it is written, one name for each declaration its target exports, as if an alias
+had been written for each. For an imported module, that means its explicit
+exports; for a namespace of your own module, every declaration in it. An
+exported namespace becomes a namespace of your own holding aliases. Exposed
+names collide like written ones, and an exposure is never exported. See
+[Zax namespaces and modules](namespaces-and-modules.md#exposing-an-imports-names).
+
 ## First construction
 
 **First construction** is `.=` applied to a place that is declared but still
@@ -609,11 +696,23 @@ and [Zax switch, case, and default](switch.md#labels-and-target-visibility).
 
 ## Forward anchor
 
-A **forward anchor** is a source-ordered promise that one name has a stated
-declaration category and will receive exactly one compatible direct or
-exact-alias completion. It fixes root lookup while leaving category-dependent
-facts pending. See
+A **forward anchor** is a promise, written before the name's declaration, that
+one name will be declared exactly once later with a stated category. The later
+completion has the same scope, name, and category. It is a direct declaration,
+an import for `forward module`, an exact alias, or a declaration supplied by an
+exposure. Source between the two can already name it, while checks that need
+the completed declaration wait. Besides the category, a forward may carry only
+`shadowable`. See
 [Zax declarations and bindings](declarations-and-bindings.md#forward-anchors).
+
+## Forwarded result sequence
+
+A **forwarded result sequence** is a callable's bare result sequence used
+directly as inputs, as in `consume(produce())` or `produce() |> consume()`.
+Labeled results first bind the parameters with exactly their labels, and the
+rest take positions under ordinary call rules. A single result in argument
+position is one expression value, not a forwarded sequence. See
+[Zax function invocation](function-invocation.md#how-forwarded-results-find-their-parameters).
 
 ## Generic
 
@@ -631,8 +730,9 @@ Nothing generic exists at runtime. See [Zax generics](generics.md).
 
 ## Hook point
 
-A **hook point** is a type member whose contract of `abstract` roles may be
-fulfilled by any number of the type's partials. The type calls the roles, and
+A **hook point** is a type member, declared with `partial`, whose type's
+`abstract` roles may be fulfilled by any number of the type's partials. Its
+type must be a type, not a contract. The type calls the roles, and
 each call runs every fulfillment; if no partial fulfills a role, the compiler
 removes the call. It is the only route by which a type's own code reaches its
 partials. See
@@ -668,6 +768,14 @@ An **identity type** is a distinct outer type based on an existing underlying
 type. Its declaration explicitly chooses admission and an exposed or opaque
 underlying surface. See [Zax identity types](identity-types.md).
 
+## Import definition
+
+An **import definition** is the type named after `import`. Its members describe
+what to import, and naming a type without the required members after `import`
+is an error. The definition may be a named type or an anonymous
+`:: type { ... }` written in place. It is not itself a module. See
+[Zax namespaces and modules](namespaces-and-modules.md#import-definitions).
+
 ## Import injection
 
 **Import injection** inserts declarations into one new generative module
@@ -675,6 +783,23 @@ instance before that module's own source resolves. Injected declarations use
 target-module ownership and collision rules while retaining lexical access to
 the injection site. See
 [Zax namespaces and modules](namespaces-and-modules.md#inject-declarations-before-module-source).
+
+## Incidental label
+
+An **incidental label** is a parameter or result label marked
+`[<label=incidental>]` because it carries no routing meaning, such as a
+conventional `result`:
+
+```zax
+addUp final : (result [<label=incidental>] : Integer)(left : Integer, right : Integer) = {
+  return left + right
+}
+```
+
+It never matches a label implicitly when results are forwarded, so it never
+moves a result or raises the single-result intent error. Explicit labels,
+routing groups, and reshape labels still name it. See
+[Zax function invocation](function-invocation.md#incidental-labels).
 
 ## Instantiation
 
@@ -771,6 +896,42 @@ constructed, lives, and is destroyed within a life path and never outlives it.
 Paths may be lexical, structural, conditional, or dynamically owned. See
 [Zax lifetimes and references](lifetimes-and-references.md#start-with-a-life-path).
 
+## Loan
+
+A **loan** is the stance of a reference through which the value as a whole
+can never be copied, moved, or taken: the owner keeps the value. The value's
+members follow their own declared stances. Through a `readonly` loan a member
+can only be copied; through a `writable` loan a member can also be changed,
+moved, or taken, as its own stance allows. A reference parameter is a loan
+when it is written `loan &`, and a receiver is a loan in a version with no
+receiver stance. A local reference bound to one value takes its stance from
+that value:
+
+```zax
+show final : ()(input : MyType readonly loan &) = {
+  keep(input)   // error if keep takes MyType by value: input is on loan
+}
+```
+
+Anything made from a loan that can reach the whole value is also a loan.
+A call written `as loan` can use only functions that take a loan. A value
+declared `loan` is [pinned](#pinned-value). `loan` is never a by-value
+parameter's `via` stance and never appears in a
+[transfer list](#transfer-list). See
+[Zax transfer stances](transfer-stances.md#loan).
+
+## Local
+
+**`Local`** is the protected namespace that each source file has for names only
+that file can use. It acts as a second root for the file: lookup searches it
+together with the module root as one scope, so a `Local` name and a root name
+collide. Only the names are limited to the file. The declarations exist for the
+whole program: a value of a `Local` type can leave the file, and an alias
+written outside `Local` can give a declaration a module-wide name.
+`Local` is written only at a file's top level, is never exported, and does not
+carry into included files. See
+[Zax namespaces and modules](namespaces-and-modules.md#file-local-names-local).
+
 ## Minted implementation
 
 A **minted implementation** is one callable body after it has been checked
@@ -827,9 +988,10 @@ from signature protection.
 
 ## Moved-from state
 
-A **moved-from state** is the live source state established by an accepted `move`
-consumer. The original owner still destroys the value later. The type's
-contract decides which other operations remain meaningful. See
+A **moved-from state** is the state a value is left in after its `move`
+operation runs. The value is still fully usable: every ordinary operation
+still works, though the value may now be empty. It is still destroyed later
+at the end of its scope. See
 [Zax transfer stances](transfer-stances.md#move).
 
 ## Native endianness
@@ -885,6 +1047,33 @@ outlives the call. Work with no observable effect may be pre-computed under the
 `auto` execution policy without changing the program's meaning. See
 [Zax compile-time code](compile-time-code.md#auto-stays-invisible).
 
+## Owner and borrower
+
+An **owner** holds its own value: a local variable or member, a by-value
+parameter (the function owns it), or the value an owning pointer points to.
+An array's owner also owns its elements. A **borrower** reaches a value
+someone else owns: a reference, a raw pointer that holds only an address, a
+slice, or the receiver `_`.
+
+The owner of a value decides how much of it to give up: the owner of a `copy`
+value may write any stance on it, and the owner of a `move` value may also
+write `as last`. The exception is a borrowing raw pointer, whose owner may not
+write `as move` or `as last` on the pointer itself, because it holds nothing to
+hand over. A borrower may write only the stance it was given:
+
+```zax
+remember final : ()(input : MyMessage copy &) = {
+  keep(input)                // fine: input was given copy
+  keep(input as last)        // error: a borrower can't take more than it was given
+}
+
+message : MyMessage
+keep(message as last)        // fine: message's owner may write as last
+```
+
+Lending is always allowed, for owners and borrowers alike. See
+[owners and borrowers](transfer-stances.md#owners-and-borrowers).
+
 ## Opaque owner and observers
 
 An **`OpaqueOwner`** retains a managed allocation-root ownership relationship
@@ -912,6 +1101,16 @@ obligations. See
 [Zax function invocation](function-invocation.md), and
 [Zax construction, replacement, and destruction](construction-and-destruction.md).
 
+## Pack
+
+A **pack** is the group of arguments a [variadic parameter](#variadic-parameter)
+receives, held as separate bindings under one name. Its count is known while
+compiling. A pack is not one value, array, or tuple, even when every item has
+the same type. Writing `from items` contributes its items where values are
+expected. A function may also return a result pack or hold one in a local pack
+declaration.
+See [Zax variadics](variadics.md).
+
 ## Panic
 
 A **panic** blocks the operation that encountered its condition. A matching
@@ -923,14 +1122,18 @@ completed members, rolls work back, or returns partial lifecycle state to
 ordinary execution. See
 [Zax safety and analysis](safety-and-analysis.md#panic-boundary).
 
-## Open-ended raw allocation
+## Owning raw pointer
 
-An **open-ended raw allocation** has no declaration-attached or managed
-disposition owner. Safe use requires another proved owner or a complete manual
-`reset` protocol; otherwise the programmer assumes narrow unsafe responsibility.
+An **owning raw pointer** is a raw pointer declared `move` or `last`, as in
+`owner : MyValue * last = @`. It owns one allocation and frees it when the
+pointer ends or is replaced, unless the pointer is vacant. Whether a raw pointer
+owns is decided by its stance alone. A raw pointer declared `copy` or `loan`,
+or with no stance, only borrows an address. Copying an owning raw pointer's
+address with `owner.` makes a borrower and leaves ownership where it is;
+`as last` hands ownership over and leaves the source vacant.
 
 See
-[Zax pointers, allocation, and arenas](pointers-and-arenas.md#open-ended-raw-allocations).
+[Zax pointers, allocation, and arenas](pointers-and-arenas.md#owning-raw-pointers).
 
 ## Operand hole
 
@@ -1062,6 +1265,41 @@ and the type's `seal` clause decides which kinds of addition are allowed. A
 partial's name identifies the contribution; it is not a type. See
 [Zax partials](partials.md).
 
+## Partially finished
+
+An array or slice is **partially finished** when some of its elements were
+given `last` while staying in place. It can no longer be copied, moved, or
+passed as a whole, and only elements the compiler can prove unfinished may
+still be used:
+
+```zax
+consumeAll(messages[2..<5] as last)
+messages[0].send()        // fine: element 0 is proven unfinished
+other := messages         // error: messages is partially finished
+```
+
+`take` avoids this by removing the elements instead. See
+[finishing elements in place](arrays-and-slices.md#finishing-elements-in-place).
+
+## Pinned value
+
+A **pinned** value is one declared `loan`: nothing is ever built from it, so it
+is never copied, moved, or finished, and it keeps the same address for as long
+as it exists. It can still be used and lent, and its members follow their own
+stances:
+
+```zax
+device : MyDevice loan = openDevice()
+configure(device)          // fine if configure takes MyDevice loan &
+keep(device)               // error: nothing may be built from device
+```
+
+A pinned value under an owning pointer stays pinned while the pointer moves.
+The type's Nothing instance is pinned too, so a call on the type lends it.
+Pinned array elements forbid any operation that could relocate them, such as
+growing a resizable array into new storage. See
+[pinned values](transfer-stances.md#pinned-values).
+
 ## Place
 
 An **instance place**, usually shortened to **place**, is the stable typed
@@ -1133,6 +1371,9 @@ car.rpm        // published path
 car.engine.rpm // physical path to the same Integer
 ```
 
+A published path has the visibility of the inner member it names. Declaring
+the `own` member `private` hides the physical path, not the published one.
+
 Both paths reach the same place and therefore the same resident instance,
 lifetime, and qualifications. See
 [Zax composition](composition.md#publishing-stored-data-with-own).
@@ -1169,14 +1410,15 @@ Plain `outer cast` requires a proof mandated by the selected language contract
 and returns a non-optional reference without runtime tracking.
 `tracked outer cast` checks the placement at runtime; a reference operand
 produces an optional reference, and a pointer operand produces a same-role
-pointer that is vacant on failure. `unsafe outer cast` instead asserts that the
-placement is correct. An outer cast of a `strong` or `weak` pointer keeps its
+pointer that is vacant on failure. Inside `safe<exact-origin>{...}`, plain
+`outer cast` relies on the programmer's claim that the placement is correct.
+An outer cast of a `strong` or `weak` pointer keeps its
 ownership role. The exact path matters when a container
 stores several members of the same type.
 
-The word `outer` has a separate contextual type use inside an abstract
-composition role, where it denotes the immediate container that activates the
-role. See [abstract roles and explicit fulfillment](composition.md#abstract-roles-and-explicit-fulfillment)
+The word `outer` has a separate contextual type use inside a type's abstract
+role, where it denotes the type of the container that fulfills the role. A contract's
+roles cannot use it. See [abstract roles and explicit fulfillment](composition.md#abstract-roles-and-explicit-fulfillment)
 and
 [Zax composition](composition.md#outer-casting-to-an-immediate-container).
 
@@ -1221,23 +1463,36 @@ containing type rather than through an instance expression:
 MyType.inspect()
 ```
 
-`_` identifies the type's Nothing instance, `?_` is false, and the synthesized
-receiver offers `copy`. An instance-qualified call to the same declaration uses
+`_` identifies the type's Nothing instance, `?_` is false, and that receiver
+is used as `copy`. An instance-qualified call to the same declaration uses
 its actual receiver. See
 [Zax Nothing instances](nothing-instances.md#receiverless-and-instance-calls).
 
 ## Receiver stance
 
-A **receiver stance** is the transfer stance offered by the receiver operand
-when selecting a type-defined function or operator:
+A **receiver stance** appears on two sides of a call to a type's function or
+operator. A function may declare one after its signature, as in
+`publish final : ()() deep`, and a call may write one on its receiver, as in
+`(document as deep).publish()`. The call's stance comes from the call, never
+from the variable's declaration:
 
 ```zax
 document : Document deep
-document.publish()
+document.publish()             // no stance written: uses the version with no
+                               // receiver stance, which lends document
+(document as deep).publish()   // the deep version
 ```
 
-It is independent from parameter and result stances. See
-[Zax transfer stances](transfer-stances.md#receiver-stance).
+The receiver is a parameter bound implicitly. A function declared with no
+receiver stance takes the receiver as a [loan](#loan) and accepts any call;
+declaring `loan` explicitly declares the same function. A call with no stance
+written counts as `copy` where the receiver allows a copy, and otherwise lends
+it. Among the versions whose stance the written stance allows, the closest
+wins, and a `last` version never serves a call written `as move`. A call on the
+type lends the type's pinned Nothing instance, so it uses the version with no
+receiver stance. A function's receiver stance is separate from its
+parameter and result stances. See
+[Zax transfer stances](transfer-stances.md#receivers).
 
 ## Redundant-structure intent error
 
@@ -1368,6 +1623,40 @@ for `_` merely because a type-defined body is executing; that established role
 is the **current instance**. See
 [Zax lifetimes and references](lifetimes-and-references.md#life-path-instance-place-and-resident-instance).
 
+## `self` result
+
+A **`self` result** is a reference result declared `self`, such as
+`result self : Engine &`, so that calls can be chained. Every `return` hands
+back the receiver.
+
+The result is the caller's variable exactly as the caller wrote it. Whatever
+the caller may do with that variable, it may do with the result: the stance
+written on the call, the variable's declared stance, any [loan](#loan) it was
+reached through, and its qualifiers all still apply.
+
+A `self` result is written with only its type, `&`, and optionally `#`; a
+stance or qualifiers on it are errors. Like any result, it must be used unless
+it is marked `#`. The generated `=` returns a `self` result, so
+`first = second = third` behaves like `second = third` followed by
+`first = second`; its `#` lets `a = b` stand alone as a statement. See
+[Zax function invocation](function-invocation.md#receiver-origin-self-results).
+
+## Safety claim
+
+A **safety claim** is a `safe<category>{...}` enclosure in which the
+programmer vouches for a fact the compiler could not prove, about state the
+language tracks:
+
+```zax
+safe<distinct-element>{
+  dispatch(inbox[2 * i + 1] as last)
+}
+```
+
+A false claim has undefined consequences. Operations whose safety depends on
+something the language does not track use `unsafe` instead. See
+[Zax safety and analysis](safety-and-analysis.md#vouching-for-safety-safe).
+
 ## Semantic error
 
 A **semantic error** is source that parses successfully but violates a type,
@@ -1408,6 +1697,27 @@ The skipped operand still resolves and validates at compile time. Short-circuit
 behavior is not general laziness: the language fixes which operand may be
 skipped, and a user overload does not receive an arbitrary unevaluated
 expression.
+
+## Significant label
+
+A **significant label** is a parameter label marked `[<label=significant>]`.
+Every value supplied to that parameter must show the parameter's name, for
+example through an explicit label, a variable or member with that name, a
+decomposed member, or a result with that label:
+
+```zax
+publish final : ()(body : String, caption [<label=significant>] : String) = {
+}
+
+publish(myBody, caption: "Greeting")   // fine
+publish(myBody, "Greeting")            // error: nothing names caption
+```
+
+A computed value, a conversion, or a result whose label is incidental shows no
+name, so it needs an explicit label. The name is checked, never used to route.
+An unmarked label is descriptive,
+the default; see [incidental label](#incidental-label) for the third marking
+and [Zax function invocation](function-invocation.md#significant-labels).
 
 ## Software emulation
 
@@ -1518,21 +1828,70 @@ environment-relative type paths. See
 
 ## Terminal source state
 
-A **terminal source state** is the destruction-valid state established by an
-accepted `last` consumer. The outer source lifetime remains owned by its original
-declaration and its destructor still runs. Ordinary later use requires a
-defined terminal-state operation and an intent acknowledgement. See
+A **terminal source state** is the state a variable is in after `as last`,
+whichever operation actually ran. The variable is finished: it still exists
+until the end of its scope, and its destructor still runs there. It may be
+destroyed or replaced with `.=` without an acknowledgement; any other use
+needs
+`intent<terminal-source-reuse>`, and the type's documentation says which
+operations make sense. See
 [Zax transfer stances](transfer-stances.md#last).
+
+## Transfer
+
+A **transfer** is any use that builds or assigns a new value from a variable,
+member, or other place: passing it to a by-value parameter, initializing a
+variable, assigning, storing it in an array, capturing it in a lambda, or
+returning it. Passing it to a [loan](#loan) reference, or calling a function
+with a loan receiver on it, is not a transfer. A
+[declared stance](#declared-stance) on a place limits which stances its
+transfers may be written with. See
+[Zax transfer stances](transfer-stances.md#declaring-stances).
+
+## Transfer list
+
+A **transfer list** is the `transfer` clause in a type or identity
+definition. It lists every transfer the type allows, in the order
+`copy move last deep`:
+
+```zax
+MyOwnedFile :: type transfer move {
+  handle : Integer
+}
+```
+
+Defining an operation for a stance missing from the list is an error, whether
+in the type itself or in a partial. Listing a stance allows the operation but
+does not create it. A stance that is listed but not yet written is
+**reserved**: the compiler already treats it as existing when it decides
+whether a use needs a stance, so code stays correct when the operation is
+written later.
+`loan` never appears in the list. See
+[Zax construction, replacement, and destruction](construction-and-destruction.md#declaring-which-transfers-a-type-allows)
+and
+[Zax identity types](identity-types.md#transfer-lists-on-identities).
 
 ## Transfer stance
 
-A **transfer stance** says how one complete source or receiver is offered to a
-consumer. `copy`, `deep`, `move`, and `last` are the four stances.
+A **transfer stance** says what may be built from a value. The five stances, in
+the standard order, are `loan`, `copy`, `move`, `last`, and `deep`:
 
-The **offered stance** comes from the declaration or a one-use `as <stance>`
-restatement. The **accepted stance** is the consumer selected after fallback.
-The accepted consumer, not the stance expression itself, performs transfer and
-establishes source state.
+| Stance | What may be built from the value |
+| --- | --- |
+| `loan` | nothing; the value can only be used where it is, or lent |
+| `copy` | a copy, or an independent copy (`deep`) |
+| `move` | only a new value that takes its contents |
+| `last` | only a terminal transfer |
+| `deep` | only an independent copy |
+
+A stance is written in a declaration, as a [declared stance](#declared-stance),
+or at a use with `as`. At a use with no stance written, a value that allows a
+copy is copied and any other value is lent. A value without a name is treated
+as written with the strongest stance its own stance allows, usually
+`as last`. A by-value parameter's `via` stance is the least stance a call must
+write. Writing a stance moves or copies nothing by itself; the function or
+constructor that receives the value does the work, and decides what state the
+original is left in.
 
 See [Zax transfer stances](transfer-stances.md).
 
@@ -1645,6 +2004,22 @@ from `$(...)`. A worked-out type is exactly the argument's type, including its
 qualifiers. See
 [Zax generics](generics.md#supplying-compile-time-arguments).
 
+## Variadic parameter
+
+A **variadic parameter** accepts any number of arguments as a
+[pack](#pack). It writes `...` between its name and its colon:
+
+```zax
+sum final : (result : Integer)(values ... : Integer) = {
+}
+```
+
+A variadic function is processed once per distinct argument count, or per
+distinct list of argument types when a variadic `$` parameter such as
+`Items ... : type` names them. A prototype may declare several packs; each one
+after the first starts at its label. See
+[Zax variadics](variadics.md#declaring-a-variadic-parameter).
+
 ## Variant wrapper and active alternative
 
 A **variant wrapper** is one live variant value whose state is absent or names
@@ -1671,10 +2046,10 @@ pointee type's Nothing instance rather than an ordinary target. Pointer-role
 presence remains distinct from pointee lifetime and provenance.
 
 `vacate` is the protected raw-pointer operation that discards one address and
-installs vacancy without disposition. Plain use requires proof that no
-disposition authority is lost; `unsafe vacate` accepts responsibility only for
-an opaque but potentially valid raw relationship. Managed pointers and
-guaranteed leaks reject it even under `unsafe`.
+installs vacancy without freeing anything. It is always safe on a borrowing raw
+pointer. On an [owning raw pointer](#owning-raw-pointer) it gives up the
+responsibility for freeing, so it must be written `unsafe vacate`. Managed
+pointers reject it even under `unsafe`.
 
 See [Zax pointers and arenas](pointers-and-arenas.md#vacating-a-raw-pointer).
 
@@ -1691,6 +2066,22 @@ if wellformed{ ++myValue } {
 ```
 
 See [Zax compile-time code](compile-time-code.md#checking-whether-code-is-well-formed-wellformed).
+
+## Verification request
+
+A **verification request** is a compiler directive that asks a named compiler
+to check a claim already written in source, or sets how loudly such checks are
+reported. It never changes what the program means:
+
+```zax
+[<verify=x-acme>]
+safe<distinct-element>{
+  dispatch(inbox[2 * i + 1] as last)
+}
+```
+
+See
+[asking a compiler to verify a claim](safety-and-analysis.md#asking-a-compiler-to-verify-a-claim).
 
 ## Visibility grant
 

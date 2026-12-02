@@ -129,7 +129,8 @@ weight := 0.0
 None of the keyword show up as highlighted:
 
 ````zax
-:: import Module.System.Types
+Types :: import Module.System.TypesDefinition
+:: alias module Types
 
 example :: type MyExample {
     value : Integer
@@ -159,7 +160,9 @@ spelling.
 
 Virtual functions are not intended as a first-class Zax concept. Zax can express
 explicit function tables, function pointers, composition, and other forms of
-dynamic behavior.
+dynamic behavior. For one implementation that works with many types, a
+[contract](language/contracts.md) lets the programmer choose static or dynamic
+dispatch explicitly, without inheritance.
 
 C++ virtual dispatch may be accessed through adapters or explicit low-level ABI
 work when required. Zax does not need to import C++ virtual semantics merely to

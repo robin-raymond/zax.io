@@ -7,7 +7,7 @@
 | Applies To | Reflection pressure exposed by operator-phrase, type-identity, scalar-family, composition-surface, and source-presentation review |
 | Owns | Preserved reflection, composition-category, scalar metadata, support/operation availability, validity/canonicalization, representative-source, activation-pressure, and retirement questions |
 | Does Not Own | Accepted reflection semantics or the current domain facts reflected |
-| Source / Provenance | Legacy `meta-types.md`, `meta-functions.md`, and `enums.md` metadata evidence together with operator-phrase review of `type of`, qualifier predicates, phrase fences, work item `012` optional-layer metadata pressure, work item `015` allocation metadata pressure, work item `020` composition constraints, and work item `036` generic type-operation pressure |
+| Source / Provenance | Legacy `meta-types.md`, `meta-functions.md`, and `enums.md` metadata evidence together with operator-phrase review of `type of`, qualifier predicates, phrase fences, work item `012` optional-layer metadata pressure, work item `015` allocation metadata pressure, work item `020` composition constraints, work item `036` generic type-operation pressure, and work item `042` module-instance and file-local naming pressure |
 
 ## Why this input exists
 
@@ -111,7 +111,11 @@ injection inputs are equal. Reflection must distinguish:
 - injected direct declarations;
 - exact injected aliases to declarations owned elsewhere;
 - individualized versus explicitly shared module state;
-- local import binding and exported import aliases;
+- local import name and exported import aliases;
+- declarations whose names exist only in one file's `Local` namespace. Such
+  declarations persist and can be reached through values, `type of`, or
+  generics, so reflection must decide how it presents a name that the
+  reflecting file cannot write;
 - namespace identity and owning module instance;
 - owner-authorized reopening contributions;
 - a forward name/category anchor;
@@ -190,7 +194,7 @@ Future work must decide:
 - how internal implementation-prototype facts differ from outward alias labels,
   defaults, stance, presence, and scheduled/open presentation;
 - and whether a declaration is programmer-defined, generated, explicitly
-  defaulted, delegated, bodyless, or forbidden.
+  defaulted, delegated, or forbidden.
 
 ### Composition metadata categories
 
@@ -211,7 +215,18 @@ member or callable category:
   or `abstract relaxed`, including which qualifier axes relaxation leaves open;
   and
 - each direct, explicitly named fulfillment, including several independent
-  qualification-specialized fulfillments of one relaxed role.
+  qualification-specialized fulfillments of one relaxed role;
+- a fulfill member, versus a member of the same type declared without
+  `fulfill`; and
+- a [contract](../../language/contracts.md) member, its `static` or `dynamic`
+  dispatch, whether it was added by a partial, and whether it counts toward
+  `satisfies`.
+
+Contracts add their own questions: whether reflection can list the contracts a
+type satisfies, the roles of a contract, the dispatch of a contract reference,
+and whether reflection is the route to recovering the concrete type behind a
+dynamic contract reference. The last question is also preserved in
+[contract follow-ons](contract-follow-ons.md).
 
 Future work must decide the metadata identities, enumeration rules, visibility,
 source presentation, and links among these categories. In particular, several

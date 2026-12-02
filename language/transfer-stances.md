@@ -4,187 +4,552 @@
 | --- | --- |
 | Status | Current conceptual design |
 | Audience | Human developers reading, writing, or evaluating Zax |
-| Applies To | Programmer-visible `copy`, `deep`, `move`, and terminal-transfer intent; not a formal specification |
+| Applies To | Programmer-visible `loan`, `copy`, `move`, `last`, and `deep`; who may write which stance; when a stance must be written; not a formal specification |
 | Implementation State | Not established by this repository |
-| Owns | The transfer-stance mental model; declaration, type-alias overlay, and use-site stance; `copy`/`deep`/`move`/`last` meaning and fallback; value/reference and receiver behavior; source post-state; terminal intent; projection; common costs, diagnostics, and source stability |
-| Does Not Own | Exact callable selection mechanics ([function invocation](function-invocation.md)); cohesive [exceptional result flow](except.md); composition publication and wrapper eligibility ([Zax composition](composition.md)); generated lifecycle signatures ([construction, replacement, and destruction](construction-and-destruction.md)); qualifier axes ([qualifiers](qualifiers.md)); optional wrapper cleanup ([optional values](optional-values.md)); complete [variant transfer](variants.md#copy-deep-move-and-last) or [union transfer](unions.md#whole-union-operations); [reference lifetime](lifetimes-and-references.md); or [pointer ownership and allocation](pointers-and-arenas.md) |
-| Source / Provenance | Legacy function, pointer, casting, and constructor input, reconciled with current invocation, construction, qualifier, optional, operator, and documentation design |
+| Owns | The transfer-stance mental model; what each stance says may be built from a value; owners and borrowers and which stances each may write; pinned values; writing a stance at a use; fallback; source state after a transfer; when a stance must be written, including at a last use, in generic bodies, and per item of an expanded pack; declared stances on locals, members, references, receivers, by-value parameters (`via`), results, and type aliases; one stance per layer, including array elements and slices; an unmarked outer stance taking the inner stance; stances written inside reference types; finishing elements through a borrowed array; receivers as parameters bound implicitly; temporaries; member and binding stances; common costs, diagnostics, and source stability |
+| Does Not Own | Exact callable selection ([function invocation](function-invocation.md)); a type's `transfer` list, generated and defaulted operations, constructor receiver stances, and lifecycle sources ([construction, replacement, and destruction](construction-and-destruction.md)); identity `transfer` lists ([identity types](identity-types.md)); inferred declarations ([declarations and bindings](declarations-and-bindings.md)); cohesive [exceptional result flow](except.md); composition publication and wrapper eligibility ([Zax composition](composition.md)); qualifier axes ([qualifiers](qualifiers.md)); `unsafe cast` ([conversions and casts](casting.md)); optional wrapper cleanup ([optional values](optional-values.md)); complete [variant transfer](variants.md#copy-deep-move-and-last) or [union transfer](unions.md#whole-union-operations); [reference lifetime](lifetimes-and-references.md); or [pointer ownership and allocation](pointers-and-arenas.md) |
+| Source / Provenance | Legacy function, pointer, casting, and constructor input, reconciled with current invocation, construction, qualifier, optional, operator, pointer, and documentation design |
 
 ## Why transfer stance exists
 
-Start with ordinary-looking code:
+Start with two ordinary lines:
 
 ```zax
 a := b
 c = d
 ```
 
-It is reasonable to expect `a` to become its own value and `c` to receive the
-value supplied by `d`. The source does not yet answer several important
-questions:
+You probably expect `a` to get its own copy of `b`, and `c` to get the value of
+`d`. For simple values, that is all there is to it. For a value that owns
+resources, such as a buffer, a file, or a database connection, these lines
+leave several questions open:
 
-- Does ordinary `copy` duplicate every resource or share some backing state?
-- Does the destination need a recursively independent value?
-- May exclusive ownership move out of the source?
-- Must the source remain ordinarily usable?
-- Is this the source's final meaningful use?
-- Which allocation, copying, and destruction costs follow?
+- Does copying duplicate every resource, or do the two values share some?
+- Does the new value need to be completely independent of the old one?
+- May the new value take the resources away from the old one?
+- Can the old value still be used afterward?
+- Is this the last time the program uses the old value?
+- What does it cost in allocation, copying, and destruction?
 
-Zax does not answer those questions by inventing a separate assignment,
-constructor, call, and operator spelling for every transfer policy. Instead, one
-**transfer stance** describes how a complete source value is offered to a
-consumer.
+Zax answers these questions with one word written after `as`, called a
+**transfer stance**:
 
 ```zax
-ordinary := source
-independent := source as deep
-transferred := source as move
-terminallyTransferred := source as last
+ordinary := source              // copy: source keeps its value
+independent := source as deep   // a copy that shares nothing with source
+transferred := source as move   // the contents may move out; source stays usable
+finished := source as last      // source is finished; it will only be destroyed
 ```
 
-The most important rule is:
+Writing a stance does not copy or move anything by itself. It tells the
+compiler what you allow. The code that receives the value does the work: in
+these lines, the constructor that builds each new variable. In this document,
+whatever receives a value is called the **consumer**: a variable being
+initialized, a function parameter, an assignment, or a function's result.
 
-> `source as move` changes the stance offered for consumer selection. It does
-> not transfer anything by itself.
+A **transfer** is any use that builds or assigns a new value from an existing
+place: initializing a variable, passing an argument by value, assigning, or
+returning a value. Lending a value through a reference is not a transfer.
 
-The same is true of every `as <stance>` form. A constructor, parameter,
-assignment, result slot, receiver-qualified function, or another selected
-consumer performs any copy or transfer and establishes the resulting source
-state.
+Stances are promises about intended use, and the compiler helps you keep
+them: it reports a call that copies a value you said must only be moved, or
+takes from a value that was only lent. They are not a security barrier. Code
+with writable access to a value can still change its members in ordinary
+ways, and stances do not try to stop that. Where a program must go beyond
+what its stances allow, `unsafe` provides an explicit escape, described in
+[conversions and casts](casting.md).
 
-## One stance on one complete value
+### Reading the examples
 
-Zax has four transfer stances:
+The examples use a few Zax forms that other documents teach in full:
 
-| Stance | Ordinary purpose |
+| Form | Meaning | Explained in |
+| --- | --- | --- |
+| `name final : (results)(inputs) = { }` | A function: its result slots, then its inputs, then its body | [function invocation](function-invocation.md#callable-prototypes-and-visible-contracts) |
+| `+++` | A constructor declared inside a type | [construction, replacement, and destruction](construction-and-destruction.md) |
+| `---` | A destructor | [construction, replacement, and destruction](construction-and-destruction.md) |
+| `place .= value` | Reconstructive replacement: end the old value in place and build a new one | [construction, replacement, and destruction](construction-and-destruction.md) |
+| `_` | The receiver: the instance a type's function was called on | [function invocation](function-invocation.md#receiver-operands) |
+| `Type loan &` | A reference to an existing place rather than a new value; the word before `&` is the stance of the value it refers to | [lifetimes and references](lifetimes-and-references.md) |
+| `readonly`, `mutable writable` | Qualifiers saying whether a path may change the value; after a function's inputs, as in `()() readonly`, they apply to the receiver | [qualifiers](qualifiers.md) |
+| `+++ replacement` | A replacement constructor: what `.=` runs to give an existing variable a new value | [construction, replacement, and destruction](construction-and-destruction.md#custom-replacement) |
+| `(: Source)`, `[{ … }]` | A new value built in place: `(: Source)` builds a default `Source`; `[{ … }]` lists the constructor's inputs | [construction, replacement, and destruction](construction-and-destruction.md#construction-packets) |
+| `name$ final : (Items ... : type)()(items ... : Items)` | A generic function: `$` marks it, `Items ... : type` is a list of types chosen per call, and `items ... : Items` receives one argument of each | [generics](generics.md), [variadics](variadics.md) |
+| `result # : Type` | A result the caller may ignore; without `#`, ignoring a result is an error | [function invocation](function-invocation.md#required-and-discardable-results) |
+| `once` | A function that can be called on the type itself, as in `MyType.inspect()`, without an instance | [Nothing instances](nothing-instances.md) |
+
+## What a stance says
+
+A stance belongs to a value, and says **what may be built from that value**:
+
+| Stance | What may be built from the value |
 | --- | --- |
-| `copy` | Preserve the source and use the type's ordinary duplication or sharing policy |
-| `deep` | Preserve the source and request the type's independent-copy contract |
-| `move` | Permit resource transfer while leaving one live moved-from source value |
-| `last` | Permit terminal resource reuse when ordinary source preservation is no longer required |
+| `loan` | nothing; the value can only be used where it is, or lent |
+| `copy` | a copy, or an independent copy (`deep`) |
+| `move` | only a new value that takes its contents |
+| `last` | only a terminal transfer, after which the value is finished |
+| `deep` | only an independent copy |
 
-A stance applies once to the complete source or receiver. It is not another
-qualifier independently repeated at optional, pointer, reference, or member
-layers:
+"Built from a value" means one of three things: a copy of it, a new value
+that takes its contents, or a terminal transfer that finishes it. Reading a
+value to compute something new is not building from it.
+`size := buffer.size()` makes a new `Integer` by reading `buffer`, and is
+fine even when `buffer` is pinned.
+
+A stance does not say how the value itself was built. It only restricts what
+may later be built from it:
 
 ```zax
-source : MyValue
-
-copied := source as copy
-moved := source as move
+myValue : MyValue copy      // copies may be built from myValue
+report : MyReport move      // anything built from report must take its contents
+pinned : MyDevice loan      // nothing may ever be built from pinned
+archive : MyArchive deep    // only independent copies may be built from archive
 ```
 
-Several complete restatements are legal. They apply left to right, so the final
-one is offered to the consumer:
+`copy` includes `deep`. A deep copy is still a copy that leaves the original
+unchanged; it just shares nothing with it. The reverse does not hold: a value
+declared `deep` refuses an ordinary copy, because an ordinary copy might share
+resources with it.
+
+A value declared `loan` is called **pinned**. It can be used and lent, but
+nothing is ever copied, moved, or finished out of it. Its address stays the
+same for as long as it exists. Pinning applies to the value as a whole; its
+members follow their own stances, as [members](#members) explains.
+
+When stances are listed together, they are written in the order
+`loan copy move last deep`. A type's `transfer` list uses the same order but
+never includes `loan`.
+
+### Where a stance is written
+
+A stance is written in the same place as a layer's qualifiers, last among that
+layer's words. For a reference, the stance is written before `&`, because a
+reference has no layer of its own: its stance is the stance of the value it
+refers to.
+
+```zax
+source : MyArchive readonly copy &           // a reference: the stance is the referred-to value's
+value : MyValue loan * unique                // a pointer: MyValue's stance before *, the pointer's after it
+slot : MyPayload move? loan                  // an optional: the payload's stance before ?, the optional's after it
+messages : MyMessage move[4] move            // an array: each element's stance before [, the array's after ]
+window : MyMessage loan[]                    // a slice: only the elements' stance; a slice has none of its own
+```
+
+A pointer has two values, the pointer and what it points to, so it can carry
+two stances. [Pointers](#pointers) summarizes what that means. An optional
+and an array likewise carry one stance for what they hold and one for
+themselves; a slice, like a reference, carries only the stance of what it
+reaches. [Optional values](#optional-values) and
+[arrays and slices](#arrays-and-slices) explain them.
+
+When the outer stance of an optional or array is left out, it is the same as
+the stance of what it holds: `MyMessage move[4]` is a `move` array, and
+`MyPayload move?` is a `move` optional. That is always allowed, and it means a
+stance arriving through an alias or a generic type parameter never makes a
+declaration fail merely because the outer stance is unmarked.
+
+## Writing a stance at a use
+
+`as` is how a use says what it allows to happen to a value. It does not change
+any stance; it states, for this one use, what may be built:
+
+```zax
+keep(report as move)        // this use may take report's contents
+keep(myValue)               // no stance written
+```
+
+**No stance means `copy` where the value allows a copy, and otherwise the
+value is lent.** A reader who sees no stance can rely on nothing having been
+moved out of the value, and on the value not being finished. A function given
+writable access may still change its contents. The compiler never adds `move`
+or `last` for you.
+
+```zax
+show final : ()(value : MyReport readonly loan &) = {
+}
+
+keep final : ()(value : MyReport) = {
+}
+
+plain : MyReport            // no stance declared: copy
+report : MyReport move
+
+keep(plain)                 // copies plain
+show(report)                // lends report, although it forbids copies
+keep(report)                // error: keep must build a copy, and report forbids copies
+keep(report as move)        // fine
+```
+
+You may write several stances in a row. Each one replaces the one before it,
+so the last one counts:
 
 ```zax
 result := source as move as copy
-// `as copy` is the final restatement, so result's consumer sees copy.
+// `as copy` is written last, so result is built by copying
 ```
 
-A malformed attempt to place two stance words in one phrase remains invalid:
+Two stance words need two `as` keywords:
 
 ```zax
-result := source as move copy // error: not one recognized stance phrase
+result := source as move copy // error: write `as move` or `as copy`
 ```
 
-A type may contain values with their own declaration stances. Projection rules
-decide which one is offered, but the type does not acquire a stance at every
-indirection depth.
+A stance can also be written on an expansion of several arguments, such as
+`from items as last`. It then applies to each item separately, as
+[a stance on several items](#a-stance-on-several-items) explains.
+
+## Owners and borrowers
+
+Who holds a value decides which stances may be written on it.
+
+An **owner** holds its own value: a local variable or member you declared, a
+by-value parameter (the function owns it), or the value an owning pointer
+points to. A **borrower** reaches a value someone else owns: a reference, a
+raw pointer that holds only an address, or the receiver `_`.
+
+The owner of a value decides how much of it to give up. The owner of a `copy`
+value may also write `as move` or `as last` on it, and the owner of a `move`
+value may also write `as last`. The one exception is a borrowing raw pointer:
+its owner may not write `as move` or `as last` on the pointer itself, because
+it holds nothing to hand over, as
+[pointers, allocation, and arenas](pointers-and-arenas.md#owning-raw-pointers)
+explains:
+
+| Owner's value stance | The owner may write |
+| --- | --- |
+| `loan` | nothing; only lend it |
+| `copy` | `as copy`, `as deep`, `as move`, `as last` |
+| `move` | `as move`, `as last` |
+| `last` | `as last` |
+| `deep` | `as deep` |
+
+A borrower may write only the stance it was given, and nothing else:
+
+| Borrower's stance | The borrower may write |
+| --- | --- |
+| `loan` | nothing; only lend it |
+| `copy` | `as copy`, `as deep` |
+| `move` | `as move` |
+| `last` | `as last` |
+| `deep` | `as deep` |
+
+Lending is always allowed, for owners and borrowers alike. The owner of a
+`loan`, `last`, or `deep` value may write only that same stance, so a pinned
+value stays pinned even for its owner.
+
+```zax
+report : MyReport move
+keep(report as move)       // fine
+keep(report as last)       // fine: the owner of a move value may also write as last
+```
+
+**Why a borrower can't take more than it was given.** The caller relies on
+the stance it wrote to know what state its variable is in afterward:
+
+```zax
+remember final : ()(input : MyMessage copy &) = {
+  stash(input as last)       // error: input was given copy
+}
+
+message : MyMessage
+remember(message)            // the caller expects message unchanged
+message.send()               // would find a finished message if stash could take it
+```
+
+**Why a borrower given `move` can't copy.** The value it reaches might be
+declared `move`, which forbids copies, and the borrower can't see how that
+value was declared:
+
+```zax
+drain final : ()(input : MyMessage move &) = {
+  keep(input as move)        // fine
+  log(input)                 // error if log takes MyMessage by value: input was given move
+}
+
+report : MyMessage move      // its owner said: never copy report
+drain(report as move)        // if drain could copy input, report would be copied after all
+```
+
+So "you may keep copying, but you can't take it over" is simply a `copy`
+reference:
+
+```zax
+looksLikeANormalCopy final : ()(value : MyValue copy &) = {
+  keep(value)                // fine: copies
+  keep(value as last)        // error: only copy was given
+}
+```
+
+Inside a function, the receiver `_` is a borrower too. In a version declared
+`last`, `_` may only be lent or written `as last`:
+
+```zax
+MyDocument :: type {
+  publish final : ()() last = {
+    _.inspect()                // no stance: _ forbids a copy here, so it is lent
+    (_ as copy).snapshot()     // error: _ was given last
+  }
+}
+```
+
+## Passing a value to a reference
+
+A value can be passed to a reference parameter when the parameter's stance is
+one its holder may write. From a value you own:
+
+| Source you own | to `loan &` | `copy &` | `move &` | `last &` | `deep &` |
+| --- | --- | --- | --- | --- | --- |
+| `MyType loan` | yes | no | no | no | no |
+| `MyType copy` | yes | yes | yes | yes | yes |
+| `MyType move` | yes | no | yes | yes | no |
+| `MyType last` | yes | no | no | yes | no |
+| `MyType deep` | yes | no | no | no | yes |
+
+From a reference parameter you hold, passed on to another function:
+
+| Your reference | to `loan &` | `copy &` | `move &` | `last &` | `deep &` |
+| --- | --- | --- | --- | --- | --- |
+| `MyType loan &` | yes | no | no | no | no |
+| `MyType copy &` | yes | yes | no | no | yes |
+| `MyType move &` | yes | no | yes | no | no |
+| `MyType last &` | yes | no | no | yes | no |
+| `MyType deep &` | yes | no | no | no | yes |
+
+The two tables differ only in the `copy &` and `move &` rows, because the
+second holder is a borrower.
+
+A reference parameter that may change the caller's value needs its stance
+written at the call, so a reader sees it: `as move` for `move &`, `as last`
+for `last &`. A `deep` value needs `as deep`:
+
+```zax
+drain final : ()(value : MyType move &) = {
+}
+
+myType : MyType move
+drain(myType)                // error: a reader assumes myType is unchanged
+drain(myType as move)        // fine: shows that myType may be emptied
+```
+
+**A reference stance is a permission, not a promise.** The function may or
+may not use it, so the caller plans for the most the parameter allows:
+
+| Parameter | The caller assumes afterward |
+| --- | --- |
+| `loan &` or `copy &` | nothing was moved out and it is not finished; through writable access its contents may have changed |
+| `move &` | still usable, possibly emptied |
+| `last &` | finished: it may only be destroyed or replaced |
+
+```zax
+finish final : ()(value : MyType last &) = {
+  // may finish value, or may not
+}
+
+myType : MyType last
+finish(myType as last)       // fine: myType counts as finished, whatever finish did
+finish(myType as last)       // error: myType was already given up
+```
+
+The second call is an error because the caller gave `myType` up, not because
+`myType` is known to be empty. That prevents finishing a value twice. The
+destructor at the end of the scope handles both states, as destructors
+already must.
+
+A call may write a stance that would allow the function to take the whole
+value, even when the parameter only asks to copy it:
+
+```zax
+notTakingOver final : ()(value : MyValue copy &) = {
+}
+
+myValue : MyValue
+notTakingOver(myValue as last)
+// notTakingOver can still only copy myValue, because its parameter says copy &.
+// myValue counts as finished afterward, because the call said as last.
+```
+
+If `notTakingOver` later becomes `last &`, this call still matches, and
+nothing the caller assumed becomes false.
+
+### Stances inside the referred-to type
+
+The value a reference refers to may itself hold values: an array holds
+elements, and an optional holds a payload. A stance written on those inner
+values inside a reference type says what the function may do with them. The
+caller's inner values must allow it, by the table above for passing a value
+you own:
+
+```zax
+inspect final : ()(values : MyMessage loan[4] readonly loan &) = {
+}
+drain final : ()(values : MyMessage move[4] mutable writable loan &) = {
+}
+copyAll final : ()(values : MyMessage[4] readonly loan &) = {
+}
+
+messages : MyMessage move[4] move
+inspect(messages)          // fine: move elements allow loan
+drain(messages)            // fine: move elements allow move
+copyAll(messages)          // error: unmarked elements are copy, and move elements forbid copies
+```
+
+An unmarked inner stance means `copy`, as it does everywhere else, so
+`MyMessage[4] readonly loan &` accepts only arrays whose elements allow
+copying. Naming `loan` for the inner values accepts any caller and only looks.
+The same rule applies to the payload of an optional (`MyPayload move? loan &`)
+and, for a pointer to a pointer, to the value the inner pointer points to. Arrays passed this way are covered
+in full by
+[element stances in an array reference](arrays-and-slices.md#element-stances-in-an-array-reference).
 
 ## Copy
 
-`copy` is the ordinary omitted stance:
+`copy` is what you get when you write no stance on a value that allows it:
 
 ```zax
 source : Document
 snapshot := source
+source.save()       // source is still used after the copy
 ```
 
-The source remains unchanged. `copy` does not necessarily mean recursively
-independent storage. A type's `copy` contract may:
+`source` keeps its value. A copy is not necessarily independent of the
+original. Depending on the type, copying may:
 
-- duplicate inline state;
-- retain shared backing;
-- update reference counts;
+- duplicate the value's own storage;
+- share backing storage with the original;
+- increase a reference count;
 - duplicate handles or references;
 - allocate;
-- use copy-on-write behavior; or
-- invoke programmer-defined code.
+- share storage until one of the values changes (copy-on-write); or
+- run code the type's author wrote.
 
-The type must preserve its public ownership, qualification, and lifetime
-contracts, but ordinary `copy` may deliberately share resources.
+Whatever it does, a copy must keep the type's rules about ownership,
+qualifiers, and lifetimes. Sharing resources is allowed; breaking those rules
+is not.
 
-An explicit `copy` restatement is useful when a declaration normally offers
-another stance or when source intent needs to be unambiguous:
+Writing `as copy` explicitly is useful when the compiler asks you to say what
+you want at a variable's last use, as
+[when a stance must be written](#when-a-stance-must-be-written) explains:
 
 ```zax
-resource : Resource move
+relay final : ()(input : Message) = {
+}
 
-preserved := resource as copy
+relay(message as copy)   // a deliberate copy, even at message's last use
 ```
 
 ## Deep
 
-`deep` is for a type whose ordinary `copy` policy may share resources when the
-program needs the type's recursively independent interpretation:
+Use `deep` when ordinary copying might share resources and you need a
+duplicate that shares nothing with the original:
 
 ```zax
 template : Project
-editableProject := template as deep
+editableProject := template as deep   // editableProject shares nothing with template
 ```
 
-A `deep` contract typically promises that later mutation or destruction through
-one result will not affect resources that the other value requires. Types with
-interned immutable data, identity-bearing resources, cycles, or external state
-still define what meaningful `deep` independence means for them.
+After a `deep` copy, changing or destroying one value should not affect
+resources the other one needs. Each type decides exactly what "shares nothing"
+means for it: a type with interned immutable data, an identity, cycles, or
+external state may keep some of that shared. A member declared with its own
+`copy` stance, such as `styles : StyleSet copy`, is copied rather than
+deep-copied by a generated `deep` operation, so it stays shared. The type's
+author decided that, and callers cannot override it.
 
-`deep` has no ordinary-`copy` fallback:
+A value declared `deep` allows only independent copies. A use with no stance
+written is an error, because it would make an ordinary copy:
+
+```zax
+archive : MyArchive deep
+keep(archive)              // error: no stance means copy, and archive allows only deep
+keep(archive as deep)      // fine
+```
+
+`deep` never falls back to `copy`:
 
 ```zax
 editableProject := template as deep
-// error if Project supplies no compatible deep consumer
+// error if Project defines no deep operation
 ```
 
-Silently using ordinary `copy` would discard the independence intent that made
-`deep` necessary.
+Quietly making an ordinary copy would give you a value that might share
+resources, which is exactly what you asked to avoid. You can still pass a value
+`as deep` to a `loan` reference, because a loan builds no new value, so nothing
+can end up shared.
 
-The compiler may not be able to prove every semantic property of arbitrary
-programmer-defined `deep` code. Declaring the `deep` variant nevertheless makes a
-programmer-facing contract.
+The compiler cannot check every promise a programmer-written `deep` operation
+makes. Defining a `deep` operation is still a promise to its callers that it
+produces an independent value.
+
+The basic value types have `deep`: the integer types, fixed-point and
+floating-point numbers, `Boolean`, characters, and enums. For each of them a
+copy already shares nothing with the original, so `deep` does the same as
+`copy`. This lets a type built from them, and from other types with `deep`,
+get its own `deep` with `= default`. Pointers, unions, and lambdas have no
+`deep`: copying an address or raw bits does not make an independent value.
+
+A number that names a resource, such as a handle ID, is the exception: a deep
+copy of the number would duplicate the ID, not the resource. Give such an ID
+its own [identity type](identity-types.md#transfer-lists-on-identities) whose
+`transfer` list leaves out `deep`. A type that holds it then cannot get `deep`
+by accident:
+
+```zax
+MyFileId :: identity admit expose transfer copy type U64   // no deep
+
+MyFile :: type transfer copy deep {
+  id : MyFileId
+
+  +++ final : ()(source : MyFile readonly deep &) = default
+  // error: MyFileId has no deep, so a default deep cannot be built
+}
+```
+
+A value declared `deep` but initialized with an ordinary copy, as in
+`shared : MyArchive deep = original`, is built by whatever constructor the
+type provides for that case. A type can make such values independent with a
+constructor that declares a `deep` receiver stance; see
+[construction, replacement, and destruction](construction-and-destruction.md).
 
 ## Move
 
-`move` permits a selected consumer to transfer resources out of the source while
-leaving one live source value:
+`move` lets the consumer take the contents of a value, while the original
+variable stays usable:
 
 ```zax
-buffer : Buffer
-nextBuffer := buffer as move
+buffer : MyBuffer
+nextBuffer := buffer as move   // MyBuffer's move constructor builds nextBuffer
+size := buffer.size()          // fine: buffer is empty, but still a valid buffer
 ```
 
-If a `move` consumer is selected:
+When `MyBuffer`'s `move` constructor runs:
 
-- `nextBuffer` becomes a complete valid destination;
-- `buffer` remains one live `Buffer`;
-- `buffer` satisfies the type's moved-from contract;
-- every resource is transferred, retained, or dispositioned exactly once; and
-- `buffer` is destroyed later by its original owner.
+- `nextBuffer` is a complete, valid buffer;
+- `buffer` is still a `MyBuffer`, and every ordinary operation on it still
+  works, although it may now be empty;
+- each resource `buffer` owned ends up owned exactly once: it moved to
+  `nextBuffer`, stayed in `buffer`, or was released; if the constructor copies
+  a resource instead, the copy is a new resource that `nextBuffer` owns; and
+- `buffer` is destroyed later, at the end of its scope, as usual.
 
-A type may promise broad moved-from usability or only operations such as
-destruction and authorized replacement. The type's public contract must explain
-which operations remain meaningful.
+So after the type's `move` operation, the original value still behaves like a
+normal value of its type. A type that cannot leave a fully usable value
+behind should not define `move`; it can define `last` instead, as
+[`last` without `move`](#last-without-move) shows. A function given a `move`
+reference may also change the caller's members through ordinary writable
+access, as [members](#members) explains; this guarantee is about what the
+type's own `move` leaves.
 
-`move` is an offer, not a requirement to take ownership of a resource. A
-selected `move` implementation may retain source resources or use copying when
-that still satisfies its contract.
+`as move` permits taking the contents; it does not force it. A type's `move`
+constructor may keep some resources in the original, or copy them, as long as
+both values end up valid.
 
 ## Last
 
-`last` exists for resources that are expensive to duplicate and useful to reuse
-when a source is near the end of its useful work.
+`last` means "I am done with this variable". It is useful for resources that
+are expensive to duplicate, because the consumer can take them over instead.
 
-Consider a command that owns a private database while preparing a request:
+Consider a command that owns a private database connection while it prepares a
+request:
 
 ```zax
 postDatabaseCommand final : ()() = {
@@ -195,21 +560,20 @@ postDatabaseCommand final : ()() = {
 }
 ```
 
-A `move` consumer must leave `command` in its moved-from state. That state may
-still need its own database. A `last` consumer receives a final opportunity to
-take ownership of the private database because `command` will reach ordinary
-destruction when the function exits.
+If `submit` took `command` with `move`, it would have to leave `command` fully
+usable, and for this type a usable command needs its own database connection.
+With `last`, `submit` may take the connection itself, because nothing will use
+`command` again before the function ends.
 
-`last` does not schedule or cause that outer lifetime to end:
+`as last` does not end `command` early:
 
-- the original declaration still owns its storage;
-- its destructor still runs at the ordinary lifetime boundary;
-- enough valid state remains for that destructor to run once; and
-- the old source no longer releases any resource whose ownership moved to the
-  selected consumer.
+- `command` still exists until the end of its scope;
+- its destructor still runs there, exactly once;
+- enough state remains for that destructor to run; and
+- the destructor does not release anything `submit` took over.
 
-The source still exists, but resources that ordinary methods expect may now
-belong elsewhere. Continued use is therefore suspicious:
+After `as last`, only two things may happen to the variable: it is destroyed,
+or it is replaced with `.=`. Any other use is an error:
 
 ```zax
 postAndReport final : ()() = {
@@ -218,12 +582,12 @@ postAndReport final : ()() = {
 
   submit(command as last)
   printStatistics(command)
-  // error: printStatistics may require resources transferred by submit
+  // error: command is finished; submit may have taken what printStatistics needs
 }
 ```
 
-A deliberate operation that is defined for the remaining state uses an
-[intent acknowledgement](intent-acknowledgements.md):
+If the type documents an operation as safe on a finished value, you can call it
+inside an [intent acknowledgement](intent-acknowledgements.md):
 
 ```zax
 postAndRelease final : ()() = {
@@ -238,520 +602,1259 @@ postAndRelease final : ()() = {
 }
 ```
 
-The acknowledgement confirms intent. It cannot make an operation valid when the
-type's terminal contract does not support it.
+Acknowledgement names use the word "terminal" for a finished variable.
+Zax has no declaration that marks which operations are safe on a finished
+value. The acknowledgement records that you mean it, and the type's
+documentation says which operations make sense. The type's own replacement
+constructor and destructor need no acknowledgement, because handling a finished
+value is part of their job.
+
+**After `as last`, the variable is finished, whichever operation actually
+ran.** If the type has no `last` operation and `move` or `copy` ran instead,
+the variable still counts as finished. That way `as last` means the same thing
+for every type, and your code stays correct if the type later adds a real
+`last` operation. Write `as last` at a variable's last use even when its type
+has no `last` operation.
 
 ### When `move` and `last` differ
 
-`move` must preserve the type's moved-from contract. `last` only needs to
-preserve enough state for destruction and explicitly defined terminal-state
-operations.
+After `move`, the original must still be a fully usable value. After `last`, it
+only has to survive being destroyed or replaced. For many types that makes no
+difference: an empty buffer, a null handle, or an empty collection is usable
+and also safe to destroy. Such a type defines only `move`, and `as last` falls
+back to it. Most types therefore declare `transfer copy move` or
+`transfer move`. Leaving `last` out of the list does not stop callers writing
+`as last`; it means `as last` always behaves like `as move` for that type.
 
-For many types, the two implementations are the same. An empty buffer, null
-handle, or zero-element collection may already be both a useful moved-from state
-and enough state for destruction. Such a type can omit a separate `last`
-implementation and use fallback to `move`.
+A separate `last` operation is worth writing only when not having to leave a
+usable value behind lets it take more, or skip work:
 
-A specialized `last` implementation matters only when the weaker terminal
-requirement allows more resource reuse.
+- **Private connection.** Every usable command needs its own connection, so
+  `move` must keep one in the original or open a new one. `last` can take it.
+- **Reusable backing allocation.** A buffer's `move` may promise that the
+  original can be written to again right away, so `move` leaves some
+  allocated storage behind. `last` can take the contents and the storage.
+- **Registration.** A live service must stay registered, so `move` keeps or
+  renews the registration. `last` can hand it over or cancel it.
+- **Internal pointers.** After `move`, a structure that points into itself
+  must repair those pointers so its methods keep working. After `last`, only
+  destruction remains, so the repair can be skipped.
 
-#### Private database connection
+### `last` without `move`
 
-Suppose every ordinarily live command needs its own private database connection:
+Some types assume, in every method, that they hold their resource: a non-null
+handle, a held lock, or a live registration. An empty but usable value would
+break that assumption, so such a type cannot define `move`. It can define
+`last`, because after `last` only its destructor and replacement constructor
+ever see the released state:
 
-- `move` may transfer other resources but must retain or recreate a connection
-  for the moved-from command;
-- `last` may transfer the connection because the command only needs to reach
-  destruction.
+```zax
+MyLockGuard :: type transfer last {
+  // every method assumes the lock is held
+}
 
-#### Reusable backing allocation
+// each call below is a separate alternative
+holdUntilDone(guard as last)   // hands the lock to another scope
+holdUntilDone(guard as move)   // error: no move, and no copy to fall back to
 
-A moved-from buffer may promise that it remains immediately reusable:
+MyShared :: type transfer copy last {
+  // always points to something: copy adds a reference, last takes the
+  // source's reference without adding one; move would need a null state
+}
+```
 
-- `move` transfers the payload but retains enough backing allocation for future
-  writes;
-- `last` may transfer the payload and backing allocation.
+For a type like `MyShared`, `as move` falls back to `copy`: the caller said it
+will use the variable again, and a copy keeps that promise. At a last use,
+`as last` avoids the copy.
 
-#### Registration or identity token
+An unmarked variable of a type that allows only `last` is still `copy`: the
+stance says which stances may be written, and the type's `transfer` list says
+which operations exist. For such a variable only `as last` actually works:
 
-An ordinarily live service may need to remain registered:
+```zax
+MyTicket :: type transfer last {
+  id : Integer
+}
 
-- `move` preserves or recreates registration for the moved-from source;
-- `last` may transfer or retire the registration because no ordinary later
-  service operation is expected.
+ticket : MyTicket         // unmarked: copy
+keep(ticket)              // error: written as copy, and MyTicket has no copy
+keep(ticket as move)      // error: MyTicket has no move, and move can't fall back to last
+keep(ticket as last)      // fine
+```
 
-#### Self-referential representation
+### Refreshing a value with `move` and `.=`
 
-A moved-from structure may need to rebuild internal pointers so ordinary methods
-remain valid. A terminal source may avoid that repair cost because only
-destruction remains.
+The difference between `move` and `last` pays off when a value is reused. A
+command that submits several queries over one private connection can hand out
+its results with `move`, refresh itself with `.=`, and give up the connection
+only at the end:
 
-A type may therefore:
+```zax
+DatabaseCommand :: type transfer copy move last {
+  connection : PrivateConnection
+  query : Query
+  results : ResultSet
 
-- provide `move` and let `last` fall back to it when moved-from state is already
-  minimal;
-- provide a specialized `last` but no `move` when maintaining a continuing
-  moved-from invariant is too expensive;
-- or provide neither when `copy` already supplies the same useful behavior.
+  +++ final : ()(source : DatabaseCommand mutable writable move &) = {
+    // takes source.results and copies source.query; opens a connection of
+    // its own, so source keeps its connection and stays fully usable
+  }
+
+  +++ final : ()(source : DatabaseCommand mutable writable last &) = {
+    // takes source.results and source.connection; source only needs to
+    // survive destruction or replacement
+  }
+
+  +++ replacement final : ()(nextQuery : Query) = {
+    if _.connection.wasTaken() {
+      _.connection .= PrivateConnection.open()
+    } else {
+      _.connection.resetSession()
+    }
+    _.query .= nextQuery as last   // the last use of nextQuery
+  }
+}
+
+runBatch final : ()(queries : Query copy[]) = {
+  command : DatabaseCommand
+  command.prepare(queries[0])
+  submit(command as move)        // the move constructor runs: results move out; the connection stays
+  command .= [{ queries[1] }]    // refresh: the replacement constructor reuses the connection
+  submit(command as last)        // the last constructor runs: it takes the connection too
+}
+// submit takes a DatabaseCommand by value
+```
+
+A replacement constructor must cope with every state the destructor copes
+with, including whatever `last` leaves behind. After `as last`, `.=` runs the
+replacement constructor as usual. How the type tells whether a resource is
+still there is up to its author: `wasTaken()` above is the author's own
+method. A type can instead hold the resource through something that can be
+empty, such as `connection : PrivateConnection * unique`, and test whether it is
+empty. The rules for replacement constructors are in
+[construction, replacement, and destruction](construction-and-destruction.md).
+
+## Loan
+
+A `loan` lets a function use a value where it is. Nothing is built from the
+value: the function cannot copy it, move it, or take it. Whether the function
+may change the value is a separate question, answered by `readonly` or
+`mutable writable`. A `mutable writable` loan may change the caller's value in
+place, including its members, but still cannot keep or copy the whole value.
+
+Most functions only read or change their reference inputs, so most reference
+parameters are written `loan`:
+
+```zax
+retain final : ()(input : MyType) = {
+}
+
+display final : ()(input : MyType readonly loan &) = {
+  print(input.label)        // fine: reading a member builds nothing
+  retain(input)             // error: input is a loan; retain would copy it
+}
+
+fill final : ()(buffer : MyBuffer mutable writable loan &) = {
+  buffer.append(data)       // fine: a mutable loan may be changed in place
+}
+```
+
+A reference that needs to copy the value, or take from it, is written
+`copy &`, `move &`, `last &`, or `deep &` instead:
+
+```zax
+retainCopy final : ()(input : MyType readonly copy &) = {
+  retain(input)             // fine: this reference may copy
+}
+```
+
+### Writing `as loan`
+
+`as loan` restricts a use to consumers that build nothing, so a reader sees
+that the call takes nothing from the value. Any value may be lent. A lent
+value can only be passed to a reference parameter, or used as the receiver of
+a function that declares no receiver stance:
+
+```zax
+display(value as loan)
+```
+
+It matters when a function has two overloads, one taking a loan and one taking
+a value, and the call writes no stance. You might expect the by-value overload
+to win. It does not: you must write `as loan` or `as copy`. The two overloads
+can behave quite differently. A mutable loan lets the function change your
+variable, which a by-value copy cannot, and a by-value function may keep the
+value it receives:
+
+```zax
+update final : ()(input : MyType mutable writable loan &) = {
+}
+
+update final : ()(input : MyType) = {
+}
+
+update(value)           // error: both fit; write `as loan` or `as copy`
+update(value as loan)   // the loan overload
+update(value as copy)   // the by-value overload
+```
+
+A by-value parameter can't accept a lent value, because it would have to be
+built from that value:
+
+```zax
+byValue final : ()(value : MyValue) = {
+}
+
+byValue(myValue as loan)     // error: a by-value parameter must be built, and a loan builds nothing
+```
+
+Complete selection is taught by
+[function invocation](function-invocation.md#a-loan-or-a-copy-must-be-stated).
+
+### Pinned values
+
+A variable you own may be declared `loan`. It is then pinned: it can be used
+and lent, but nothing is ever built from it, and it stays at the same address
+for as long as it exists:
+
+```zax
+device : MyDevice loan = openDevice()
+configure(device)                    // fine if configure takes MyDevice loan &
+keep(device)                         // error: nothing may be built from device
+keep(device as move)                 // error: the owner of a loan value may only lend it
+```
+
+A by-value parameter may be pinned too. The caller still decides how it is
+built; inside the function, nothing is built from it:
+
+```zax
+registerDevice final : ()(device : MyDevice loan) = {
+  configure(device)                  // fine if configure takes MyDevice loan &
+  devices.add(device)                // error if add takes MyDevice by value: device is pinned
+}
+
+registerDevice(myDevice)             // fine: device is built by copy
+registerDevice(myDevice as move)     // fine: device is built by move
+```
+
+A value the caller doesn't name can be pinned only by building it directly
+into a pinned variable, as [results](#results) explains.
+
+### Everything derived from a loan stays on loan
+
+A loan would be easy to get around if you could make a new reference from it
+that allows copying. So anything made from a loan that can reach the whole
+value is also a loan:
+
+- a reference initialized from it is a `loan`;
+- a lambda that captures it by reference also holds a loan, and a lambda
+  cannot capture a copy of it;
+- converting it to the underlying type of an
+  [identity type](identity-types.md) gives another loan, so a conversion that
+  would copy is an error;
+- passing `_` on from a loan receiver passes on a loan; and
+- a raw pointer to its value carries the loan on the value it points to, as
+  [pointers](#pointers) explains.
+
+```zax
+display final : ()(input : MyType readonly loan &) = {
+  other : MyType readonly copy & = input   // error: a reference that may copy, bound from a loan
+  later := [[ input ]] ()() {              // error: [[ input ]] captures a copy of input
+    show(input)
+  }
+  kept := [[ input: view : & ]] ()() {     // fine: captures a reference, which is still a loan
+    retain(view)                           // error: view is a loan; retain would copy it
+  }
+}
+```
+
+`[[ input ]]` captures a copy by default; `[[ input: view : & ]]` captures a
+reference named `view`. Captures are taught in
+[lambdas and callable composition](lambdas-and-callable-composition.md).
+
+`loan` is never in a type's `transfer` list: it is not an operation a type
+defines, and every type can be lent. Nor is it the stance of a constructor's
+same-type source: a constructor that built a value from a lent value of the
+same type would just be the copy constructor under another name.
+
+### What a loan does not promise
+
+A loan stops the value being copied, moved, or taken as a whole. It does not
+protect the value's members, as [members](#members) explains: through a
+writable loan, a member can be moved or taken, just as it could be changed.
+
+So someone with a loan can copy the members one by one and build a new value
+from them. If a kind of value must never be duplicated, give the type a
+`transfer` list without `copy`, and keep its members private.
+
+If you write `as last` and the call turns out to take a loan, your variable
+still counts as finished, because `as last` said you were done with it. The
+compiler does not warn about this; it reports any later use as usual.
 
 ## Fallback
 
-An offered stance may accept a consumer that changes the source less:
+Fallback happens when something is built or assigned: initializing a
+variable, building a by-value parameter, assigning, or replacing. If the type
+has no operation for exactly the stance you wrote, the compiler uses one that
+takes less instead:
 
-| Offered stance | Preferred accepted consumer |
+| You write | What can receive it, best match first |
 | --- | --- |
-| `copy` | `copy` |
-| `deep` | `deep`; otherwise error |
-| `move` | `move`, then `copy` |
-| `last` | `last`, then `move`, then `copy` |
+| No stance, or `as copy` | `copy`, then `loan` |
+| `as move` | `move`, then `copy`, then `loan` |
+| `as last` | `last`, then `move`, then `copy`, then `loan` |
+| `as deep` | `deep`, or a `loan` consumer that builds nothing; otherwise error |
+| `as loan` | `loan` only |
 
-The accepted consumer determines source state:
+```zax
+next : Message = message as last    // Message has no last constructor:
+                                    // its move constructor builds next
+```
 
-| Accepted stance | Source afterward |
+Fallback passes over an operation that can't accept the source, never over one
+that can and then refuses. An operation can't accept the source when it doesn't
+exist, or when its source parameter's qualifiers rule the source out, as a
+`mutable writable` source parameter rules out a readonly path; fallback then
+continues to a weaker operation. An operation that accepts the source but
+refuses the use, because it is `= forbidden` or because its receiver stance
+can't build the new value, makes the use an error instead of falling back
+further. Leaving a stance out of a type's `transfer` list means the operation
+doesn't exist, so fallback applies as normal. The full rules for forbidden operations, and for how a constructor is
+chosen, are in
+[construction, replacement, and destruction](construction-and-destruction.md).
+
+What happens to the original afterward depends on the stance you wrote and the
+operation that ran. A stance is **reserved** when the type lists it in its
+`transfer` list but has not written that operation yet:
+
+| You wrote, and what ran | The original afterward |
 | --- | --- |
-| `copy` | Unchanged |
-| `deep` | Unchanged |
-| `move` | Live and moved-from |
-| `last` | Live and destruction-valid in terminal state |
+| Anything, and a loan accepted it | the same value, possibly changed through a mutable reference; finished if you wrote `as last` |
+| `copy` or `deep` ran | unchanged |
+| `as move`, and `move` ran | usable, emptied or reset as the type's `move` defines |
+| `as move`, and `copy` ran | unchanged |
+| `as last`, whatever ran | finished: it can only be destroyed or replaced with `.=` |
 
-Destruction-valid means that enough correct source state remains for its
-destructor to run once without releasing resources that now belong to another
-value.
+If a type reserves `move` but has not written it yet, `as move` runs `copy`,
+and the original is unchanged. Do not rely on that: once the type's author
+writes `move`, the same line moves. Because a value after `move` is still fully
+usable, code that treats it as possibly emptied keeps working either way, as
+[reserved stances](#reserved-stances-count-as-implemented) explains.
 
-For example, `Archive` initially has only a `copy` constructor:
+For example, `Ledger` initially has only a `copy` constructor:
 
 ```zax
-Archive :: type {
+Ledger :: type {
   +++ final : ()(
-    source : Archive readonly & copy
+    source : Ledger readonly copy &
   ) = {
-    // ...
   }
 }
 
-source : Archive
-first : Archive = source as move
-// No `move` constructor exists, so `copy` is accepted as fallback.
-// source remains unchanged.
+source : Ledger
+first : Ledger = source as move
+// Ledger has no move constructor, so the copy constructor runs instead.
+// source is unchanged.
 ```
 
-If the type later supplies an exact `move` variant, the same offer selects it:
+If `Ledger` later defines a `move` constructor, the same line runs it:
 
 ```zax
-Archive :: type {
+Ledger :: type {
   +++ final : ()(
-    source : Archive readonly & copy
+    source : Ledger readonly copy &
   ) = {
-    // ...
   }
 
   +++ final : ()(
-    source : Archive mutable writable & move
+    source : Ledger mutable writable move &
   ) = {
-    // ...
   }
 }
 
-source : Archive
-second : Archive = source as move
-// The exact `move` variant is preferred.
-// source becomes moved-from.
+source : Ledger
+second : Ledger = source as move
+// The move constructor runs now.
+// source is moved-from.
 ```
 
-Fallback is coherent only when stance variants describe one logical domain
-operation and destination outcome. Variants may differ in allocation, source
-preservation, resource reuse, destruction work, and cost. They must not use
-stance variation to perform unrelated business behavior.
+Fallback only makes sense if a type's `copy`, `move`, and `last` operations
+all do the same job and produce the same kind of result. They may differ in
+cost, in how much they allocate, and in what they leave in the original, but a
+type should not use different stances to do unrelated things.
 
-## Declaring accepted stances
+## When a stance must be written
 
-The usual transfer contracts use readonly references for `copy` and `deep` and
-mutable/writable references for `move` and `last`:
+No stance means `copy`, or a loan where the value forbids a copy. Two
+separate rules decide when that is not enough.
 
-```zax
-+++ final : ()(
-  source : Archive readonly & copy
-) = {
-  // Copy construction.
-}
+1. **Necessity, at any use.** If a use can only work with `move` or `last`,
+   leaving the stance unstated is an error wherever it appears, not only at a
+   last use.
+2. **Intent, at a last use.** At a variable's last use, the implicit `copy`
+   still works, but writing `as last` might change what happens. When it would,
+   you state which one you mean.
 
-+++ final : ()(
-  source : Archive readonly & deep
-) = {
-  // Independent construction.
-}
-
-+++ final : ()(
-  source : Archive mutable writable & move
-) = {
-  // May transfer resources from source.
-}
-
-+++ final : ()(
-  source : Archive mutable writable & last
-) = {
-  // May take ownership of resources before the source is destroyed.
-}
-```
-
-`move` and `last` normally need mutable state through writable access. Taking
-ownership of a resource must both transfer that ownership to the destination and
-update the old source so it no longer treats the resource as available.
-Unusual readonly `move` or `last` contracts remain legal when their behavior is
-coherent, such as manipulating external state without changing the represented
-source.
-
-These examples use omitted mutability and place qualifiers as shorthand. Each
-omission resolves to one concrete default shape; it does not make the
-declaration generic over mutable/immutable or final/varying.
-
-## By value and by reference
-
-By-value and reference-shaped parameters answer different ownership questions.
-Both are legal and may coexist.
-
-### By-value move
+These examples share one set of declarations. `Message` has `copy` and `move`;
+`MyOwnedFile` has only `move`, like a single-owner file handle; `Integer` has
+`copy` and `deep`, and no `move` or `last`:
 
 ```zax
-prepareForSend final : ()(
-  input : Message move
-) = {
-  send(input.payload)
+Message :: type transfer copy move {
+  text : String
+  payload : Payload
+
+  +++ final : ()(source : Message mutable writable move &) = default
+}
+
+MyOwnedFile :: type transfer move {
+  handle : Integer
+
+  +++ final : ()(source : MyOwnedFile mutable writable move &) = default
+}
+
+relay final : ()(input : Message) = {
+}
+
+sendMessage final : ()(input : Message via move) = {
+}
+
+hold final : ()(input : Message mutable writable last &) = {
+}
+
+archive final : ()(file : MyOwnedFile) = {
+}
+
+sendCount final : ()(input : Integer) = {
 }
 ```
 
-By value guarantees that a constructor establishes `input` before body entry.
-For this `move` form:
-
-1. the caller's offered `move` stance selects this parameter contract;
-2. because the parameter is by value, a `copy` construction establishes the
-   independent `input`;
-3. the caller's original message remains separate;
-4. the completed parameter has `move` declaration stance;
-5. later work on `input` may move its copied resources instead of repeatedly
-   copying them; and
-6. the remaining local state is destroyed when the call completes.
-
-It is a **copy-in barrier followed by owned `move` processing**. A move-only
-caller value cannot use this form when the preliminary `copy` is unavailable.
-
-### Reference move
+### Necessity, at any use
 
 ```zax
-prepareForSend final : ()(
-  input : Message mutable writable & move
-) = {
-  send(input.payload as move)
+// each line below is a separate alternative
+archive(file)               // error: MyOwnedFile has no copy; write `as move` or `as last`
+sendMessage(message)        // error: sendMessage's parameter is via move
+hold(message)               // error: hold's reference requires last
+
+archive(file as last)       // fine
+sendMessage(message as move)
+hold(message as last)
+```
+
+The compiler never adds `move` or `last` to make these calls work, because a
+reader who sees no stance assumes the function took a copy and `message` is
+unchanged. This applies even when the type has nothing to take:
+
+```zax
+bump final : ()(value : Integer mutable writable last &) = {
+}
+
+count : Integer
+bump(count)            // error: bump may take over count, so the call must say so
+bump(count as last)    // fine
+```
+
+### Intent, at a last use
+
+```zax
+useMessage final : ()() = {
+  message : Message
+  count : Integer
+
+  relay(message)      // fine: copies; message is used again below
+  relay(message)      // error: last use of message; `as last` would run
+                      // Message's move constructor instead of copying it
+  sendCount(count)    // fine: Integer has no move or last, so nothing could differ
 }
 ```
 
-This form binds directly to caller-owned storage. The selected implementation
-may change the caller's source state. Because `input` is a named reference,
-ordinary nested uses return to `copy` intent. Otherwise an earlier helper could
-move resources before the function reaches the intended transfer:
+At the last use, `relay(message)` must state which stance it means:
 
 ```zax
-log(input)                  // preserves input under `copy`
-send(input.payload as move) // transfers the payload deliberately here
+// each line below is a separate alternative
+relay(message as last)   // done with message: move runs, message is finished
+relay(message as move)   // move runs; message stays usable
+relay(message as copy)   // a deliberate copy
 ```
 
-If `log(input)` inherited `move`, it could select a move-aware logger and leave
-`input` moved-from before `send`. Explicit restatement makes the actual resource
-transfer visible. The same rule applies to `last`.
-
-The copy-default rule also prevents terminal authority from escaping
-implicitly:
+or keep the implicit behavior deliberately:
 
 ```zax
-consume final : ()(
-  input : Message mutable writable & last
-) = {
-  stored : Message mutable writable & last = input
-  // error: named input ordinarily offers copy
-
-  explicit :
-    Message mutable writable & last = (input as last)
+intent<implicit-stance-at-terminal-use>{
+  relay(message)
 }
 ```
 
-The explicit form constructs another reference bound to the same instance place
-and carrying `last` declaration stance. It remains subject to independent
-reference-lifetime proof, and ordinary later use again offers `copy`.
+Any explicit stance satisfies the rule, including `as copy`.
 
-### By-value deep
-
-A by-value `deep` parameter is deep-constructed first and retains `deep` inside
-the body:
+The intent rule applies only to variables that hold their own value: by-value
+locals and parameters. A function's result needs no check, because a result
+the caller doesn't name is a temporary, as
+[temporaries](#temporaries) explains. A reference only points at a value
+someone else holds, so the last use of a reference is not the last use of
+that value. The rule applies where the value itself is held:
 
 ```zax
-prepareTemplate final : ()(
-  input : Document deep
-) = {
-  archive(input.history) // history ordinarily offers deep
+forwardMessage final : ()(input : Message readonly copy &) = {
+  relay(input)    // fine: copies the referent; the caller's message lives on
 }
 ```
 
-This may perform more independent copying than intended. A readonly-reference
-`deep` contract is usually clearer because it avoids first creating a complete
-`deep` parameter and lets the body choose how to establish each destination
-resource.
+### What decides whether a stance matters
 
-### Choosing value or reference
+At a last use, the compiler compares what happens with no stance to what would
+happen with `as last`. You must write a stance when `as last` would:
 
-For a writable source and otherwise equal `move` or `last` candidates, the normal
-mutable/writable reference form is better than the by-value form:
+- call a different function; or
+- run a different constructor, assignment, or replacement of the type.
+
+Both depend only on how the function's parameters are declared and on which
+operations the type has. A stance listed in the type's `transfer` list counts
+as if its operation were already written, even when only `copy` is written so far,
+as [reserved stances](#reserved-stances-count-as-implemented) shows. So "nothing
+could differ" holds only for a type such as `Integer`, which has no `move` or
+`last` and reserves neither.
+
+Here is the first case. With no stance, the call works, but `as last` would
+call the other overload:
 
 ```zax
-prepareForSend(message as move)
+store final : ()(value : Integer readonly copy &) = {
+}
+
+store final : ()(value : Integer mutable writable last &) = {
+}
+
+store(total)   // selects the copy & store; at a last use: error, because
+               // `as last` would call the other store
 ```
 
-A safe readonly restatement can make that reference form unavailable and select
-copy-in processing:
+Even when the compiler can prove that a use is the last one, it never turns a
+missing stance, or an explicit `as move`, into `as last` for you. Choosing a
+different function changes what your program does, so it is not an
+optimization the compiler may make quietly. If a later compiler version
+recognizes more last uses, it reports more of these errors; it never starts
+calling different functions. Destruction at the end of a scope does not count
+as a use.
+
+### Reserved stances count as implemented
+
+If a type's `transfer` list includes a stance, the compiler treats that
+operation as existing when it decides whether you must write a stance, even
+before the type's author has written it:
 
 ```zax
-prepareForSend((message as readonly) as move)
-```
+MyHandle :: type transfer copy move last {
+  id : Integer
+  // only copy is implemented so far; move and last are reserved
+}
 
-If another readonly-reference variant also exists, neither choice may be better
-overall: one may avoid copying while the other preserves caller-owned storage.
-The later selection model calls those candidates **incomparable** and reports
-ambiguity rather than guessing.
+logHandle final : ()(input : MyHandle) = {
+}
 
-Complete viability and partial-order comparison belong to
-[function invocation](function-invocation.md).
+sendHandle final : ()(input : MyHandle via move) = {
+}
 
-### Pointer ownership transitions
+useHandle final : ()() = {
+  handle : MyHandle
+  logHandle(handle)
+  // error at this last use: state a stance, because `as last` would run
+  // the reserved move constructor
+}
 
-Pointer ownership uses the same stance vocabulary while the destination pointer
-type states the requested ownership result.
-
-```zax
-shared : MyValue * strong = prepared as last
-```
-
-Here `prepared` must be `MyValue * unique shareable`. The transfer activates its
-reserved control block and vacates the unique source.
-
-A declaration-attached raw allocation carries disposition responsibility in its
-declaration rather than in the raw pointer type:
-
-```zax
-scheduled : MyValue * = @
-owner : MyValue * unique = scheduled as last
-```
-
-An accepted transfer leaves `scheduled` vacant. Its declaration cleanup
-remains scheduled but later has no allocation to disposition. The `unique`
-destination becomes the allocation owner.
-
-A scheduled raw destination may adopt a `unique` owner or another scheduled raw
-allocation:
-
-```zax
-scheduled = uniqueOwner as last
-scheduled = otherScheduled as last
-```
-
-It dispositions its previous allocation before adoption. The accepted source
-becomes vacant.
-
-An ordinary raw destination cannot retain either ownership relationship:
-
-```zax
-raw : MyValue * = uniqueOwner as last
-// requires another proved disposition owner or narrow unsafe responsibility
-```
-
-This deliberately opens the allocation. A raw source may enter scheduled or
-managed ownership only when analysis proves the allocation root, provenance, and
-sole disposition authority.
-
-The reverse claim is conditional:
-
-```zax
-owner : MyValue * unique = shared as last
-```
-
-It succeeds only when the source is the sole strong allocation-root owner and no
-weak observer remains. Failure constructs an empty `unique`; the terminal strong
-source retains its ownership until ordinary destruction.
-
-Weak-to-strong acquisition is `copy`:
-
-```zax
-owner : MyValue * strong = observer
-```
-
-This copies participation in a still-live ownership relationship rather than
-copying the pointee. Failure produces an empty strong pointer.
-
-Complete pointer forms, control blocks, anchoring, atomicity, arenas, and
-failure behavior are defined by
-[Zax pointers, allocation, and arenas](pointers-and-arenas.md).
-
-## Declaration stance
-
-A declaration may establish its ordinary future stance:
-
-```zax
-template : Project deep
-resource : SingleOwnedResource move
-```
-
-Ordinary value transfer from `template` offers `deep`. Ordinary transfer from
-`resource` offers `move`. Reference-only inspection may still bind a reference
-without copying or moving the value:
-
-```zax
-inspect(resource)
-transfer(resource)
-```
-
-A use-site restatement overrides the declaration for one consumer:
-
-```zax
-snapshot := resource as copy
-```
-
-An omitted declaration stance resolves to `copy`.
-
-### Single-owner resources
-
-A type that represents exclusive ownership may prohibit `copy` construction and
-assignment because two values cannot own the same resource:
-
-```zax
-SingleOwnedResource :: type {
-  +++ final : ()(
-    source : SingleOwnedResource readonly & copy
-  ) = forbidden
-
-  // Exact qualifier-complete generated assignment shapes are forbidden
-  // separately as needed.
+reuseHandle final : ()() = {
+  handle : MyHandle
+  sendHandle(handle as move)   // copy runs until move is implemented
+  logHandle(handle as copy)    // fine: a moved-from MyHandle is still usable
 }
 ```
 
-Reference-shaped `move` and `last` remain meaningful. They transfer ownership
-from one value to another without producing two owners. A by-value `move` form
-may be unavailable because its preliminary `copy` cannot be constructed.
-Neither `move` nor `last` needs to be prohibited merely because ownership is
-exclusive.
+Code written this way keeps compiling when the type's author adds the real
+operations. A type without a `transfer` list reserves nothing. If such a type
+later adds `move`, code that passes one of its values, at a last use and with
+no stance, to a by-value parameter or into a new variable, stops compiling
+until a stance is written. Declaring `transfer copy move` from the start
+avoids that.
 
-### Initialization is independent
+### Returning at a last use
 
-The source expression controls how a declaration is initialized. The
-destination's declaration stance becomes active after construction:
+A `return` builds the result from its source, so it follows the same rule:
 
 ```zax
-makeResource final : (
-  result : Resource move
-)() = {
-  // ...
+relayBack final : (result : Message)(input : Message) = {
+  return input   // error: last use; Message has move, so write
+                 // `as copy`, `as move`, or `as last`
 }
 
-stored : Resource copy = makeResource()
+relayCount final : (result : Integer)(input : Integer) = {
+  return input   // fine: Integer has no move or last
+}
 ```
 
-The result from `makeResource()` offers `move` while constructing `stored`.
-Afterward, `stored` ordinarily offers `copy`.
+### Generic bodies are checked per instantiation
 
-An input declaration shows the opposite direction:
+The intent rule is decided separately for each instantiation. A generic body
+does not need a stance in advance merely because some other type might need
+one:
 
 ```zax
-consume final : ()(
-  input : Resource move
-) = {
-  // input offers `move` after its by-value construction completes.
+sendEach$ final : (Items ... : type)()(items ... : Items) = {
 }
 
-consume(resource as move)
+forwardEach$ final : (Items ... : type)()(items ... : Items) = {
+  sendEach(from items)
+}
+
+forwardEach(1, 2)        // Integer items: `as last` would still copy; fine
+forwardEach(message)     // Message items: `as last` would run move; intent error
 ```
 
-The caller's explicit `move` stance selects this parameter. By-value binding
-still copies the caller's value to establish `input`. Once the parameter exists,
-its declared `move` stance controls later uses in the body.
+The caller cannot fix that line, so the diagnostic names the generic body as
+the place to fix and shows the call that produced the instantiation:
 
-An inferred declaration may adopt both the concrete value type and produced
-stance. Complete reference and pointer shape inference remains future
-declaration design.
+```text
+error: last use of `items` needs a stated stance
+  in forwardEach$(Message), line 2: sendEach(from items)
+  instantiated from: forwardEach(message), main.zax:14
+  this line belongs to forwardEach$; it needs `as copy`, `as move`, or `as last`
+```
 
-### Type aliases may overlay declaration stance
+A library can test representative instantiations with
+`compile{ assert(wellformed{ forwardEach(myMessage) }) }`. A `requires` clause
+can reject item types, but cannot make a stance unnecessary for a type it
+accepts.
 
-A concrete type alias may supply or replace the declaration stance inherited
-from another alias:
+A generic reference parameter writes its stance like any other reference
+parameter, as in `items : T readonly loan &`. A stance applied to a type
+parameter lands on the nearest layer that can carry one: with `T` bound to
+`MyValue &`, `T move` means `MyValue move &`; with `T` bound to
+`MyValue * unique`, it applies to the pointer.
+
+### A stance on several items
+
+A function that accepts any number of arguments receives them as a
+[pack](variadics.md) and can pass them on with `from items`. The pack is not
+one value. Each item is its own complete value, so a stance written on the
+expansion applies to each item separately, and both rules above apply to each
+item:
 
 ```zax
-DeepView :: alias type Payload readonly & deep
-CopyView :: alias type DeepView copy
+sendAll$ final : (Items ... : type)()(items ... : Items via last) = {
+}
+// each item's parameter is via last, as `input : Message via last` is for one value
+
+forwardAll$ final : (Items ... : type)()(items ... : Items) = {
+  sendAll(from items)
+  // error at any use, for every item type including Integer: sendAll
+  // requires last, and no stance means copy
+}
+
+forwardLast$ final : (Items ... : type)()(items ... : Items) = {
+  sendAll(from items as last)   // last applies to each item separately
+}
 ```
 
-`CopyView` has the same canonical `Payload` identity and reference shape while
-requesting `copy` for declarations that use it. `copy` replaces inherited
-`deep`.
+`items ... : Items via last` writes the requirement after the pack's type
+parameter, the same way as for a single parameter.
+[Variadics](variadics.md#a-stance-applies-to-each-item) uses the same
+position. The exact spelling is not final yet.
 
-This is profile resolution, not transfer. No value is copied or consumed while
-the alias is declared or expanded. The actual source must still satisfy the
-resolved declaration and consumer contract. A use-site restatement remains
-strongest for one consumer.
+A function that forwards a pack therefore states its intent, just as it would
+for a single value. Each item also keeps its own type, including whether it is
+a reference, so an item that is a reference stays a reference.
 
-The general overlay order is defined by
+Sometimes each item must go through a call before it is passed on. Here each
+message is encoded into a packet, and the packets are sent together:
+
+```zax
+encode final : (packet : Packet)(message : Message via last) = {
+}
+
+sendPackets final : ()(packets ... : Packet) = {
+}
+
+sendMessages final : ()(messages ... : Message) = {
+  sendPackets(from each message : in messages as last |> encode())
+  // encode runs once per message; its packets are passed on as a new pack
+}
+
+sendMessagesAtUse final : ()(messages ... : Message) = {
+  sendPackets(from each message : in messages |> encode(message as last))
+}
+// Both pass each message to encode with last, separately.
+```
+
+`from each message : in messages |> encode()` runs `encode` once for each item,
+inside the argument list. It is not the `each` loop;
+[transforming each item](variadics.md#transforming-each-item) teaches it. The
+stance can be written in either of two places, with the same effect: after
+`in messages`, where it applies to each item, or on `message` at the use
+inside the call. When the call names `message`, as in
+`encode(message as last)`, each item is passed only where it is written, so
+it is still passed once.
+
+A stance on the expansion is the same for every item. To give different items
+different stances, write the items as separate inputs, selecting each one by
+compile-time index:
+
+```zax
+sendPair final : ()(header : Header via move, body : Body) = {
+}
+
+forwardPair$ final : (Items ... : type)()(items ... : Items)
+  requires Items count == 2 = {
+  sendPair(items[0] as move, items[1] as copy)
+}
+```
+
+[Passing items on](variadics.md#passing-items-on) teaches the complete pack
+model.
+
+## Declaring stances
+
+A stance written in a declaration always says what may be built from that
+value. Where it is written decides whose value it is, and whether it may be
+left out:
+
+| Declaration | Example | When no stance is written |
+| --- | --- | --- |
+| A local, member, or by-value parameter (you own it) | `report : Report move` | `copy`: its owner may write every stance |
+| The value an owning pointer points to | `owner : MyValue * unique` | `copy` |
+| Each element of an array, or an optional's payload | `messages : MyMessage move[4]` | `copy` |
+| An array or optional itself | `messages : MyMessage move[4] move` | the stance of its elements or payload |
+| A reference, raw pointer, or slice bound from one visible value | `alias : Buffer & = owner` | taken from that value; see [references you declare](#references-you-declare) |
+| A reference, borrowing raw-pointer, or slice parameter; a reference or slice result; a member that is a reference, borrowing raw pointer, or slice; a type alias of a reference; or an optional reference | `show final : ()(value : MyValue readonly loan &)` | must be written |
+| The receiver `_` | `describe final : (result : String)() = { }` | `loan` |
+| A by-value parameter's `via` | `item : MyItem via move` | `via copy`: any stance the call writes |
+| A result | `result : Message move` | `copy` |
+
+### Locals and members
+
+A stance declared on a local variable or member says what may be built from
+it, and its owner may write the stances in the owner table:
+
+```zax
+byValue final : ()(input : MyType) = {
+}
+
+display final : ()(input : MyType readonly loan &) = {
+}
+
+myType : MyType move
+
+// each line below is a separate alternative
+byValue(myType)              // error: myType must not be copied
+byValue(myType as move)      // fine
+byValue(myType as last)      // fine: the owner of a move value may also write as last
+byValue(myType as copy)      // error: myType was declared move
+display(myType)              // fine: display takes a loan; nothing is built
+myType.describe()            // fine: describe's receiver has no stance, so it lends myType
+```
+
+The stance controls only which stance you may write. What actually runs still
+follows the fallback rules. If `MyPoint` has only `copy`,
+`point : MyPoint move` is still allowed: writing `as move` runs `copy`.
+
+A declared stance the type can never satisfy is an error. If the type's
+`transfer` list rules out every stance the declaration would allow, the
+declaration itself is an error. A type without a `transfer` list can still add
+operations later, so for such a type the error is reported where a transfer
+is attempted:
+
+```zax
+MyDeepOnly :: type transfer deep {
+}
+
+shared : MyDeepOnly move   // error: the owner may write only as move or as last,
+                           // and MyDeepOnly has neither
+other : MyDeepOnly         // fine: copy includes deep, so other as deep works
+point : MyPoint move       // fine: MyPoint has copy; `as move` falls back to it
+```
+
+A declared stance never settles an overload choice. A variable declared `copy`
+still needs `as loan` or `as copy` at a call where both a loan and a by-value
+function fit. The reader of the call should not need to look up a declaration.
+
+The restriction covers only declared places. Array elements and members that
+declare no stance are `copy`, so only their type limits what may be built from
+them. A guarantee for every value of a kind, wherever it is stored, comes from
+a `transfer` list on the type or an identity.
+
+**Stances describe places, not every value built from them.** When the owner
+of a `move` variable hands its contents to a function, the new value belongs
+to that function, which may treat it however its own declarations say:
+
+```zax
+func3 final : ()(value : MyType via last) = {
+  keep(value)                // fine: the function owns value, a copy value
+}
+
+myType2 : MyType move
+func3(myType2 as last)       // fine: myType2's stance restricted that variable, not the value afterward
+```
+
+### References you declare
+
+A reference or raw pointer you bind to one visible value can take its stance
+from that value, but only when the stance leaves the owner's value unchanged.
+A stance that would let the borrower change the owner's value must be written
+by the owner at the binding:
+
+| Owner's stance | An unmarked borrower bound to it gets | To let the borrower change the owner's value |
+| --- | --- | --- |
+| `loan` | `loan` | not possible |
+| `copy` | `copy` | write `as move` or `as last` |
+| `deep` | `deep` | not possible |
+| `move` | `loan` | write `as move` |
+| `last` | `loan` | write `as last` |
+
+```zax
+consume final : ()(buffer : Buffer) = {
+}
+
+owner : Buffer move
+alias : Buffer & = owner                // owner is move, so alias gets loan
+mover : Buffer move & = owner as move   // the owner grants move when binding
+
+consume(alias as move)              // error: alias was given loan
+consume(mover as move)              // fine: owner's contents leave; owner is now moved-from
+consume(mover as last)              // error: mover isn't the owner
+consume(owner as last)              // fine: the owner of a move value may write as last
+
+plain : Buffer
+view : Buffer & = plain             // plain is copy, so view gets copy
+consume(view)                       // fine: copies; plain is unchanged
+consume(view as move)               // error: view isn't the owner
+```
+
+Why `alias` gets `loan` and not `move`: a `move` stance on `owner` says the
+only thing that may be built from `owner` is a value that takes its contents.
+If an alias bound with nothing written also got `move`, the alias could take
+`owner`'s contents, and no line near `owner` would show it. With a raw
+pointer, that alias can be passed far away:
+
+```zax
+// what inheriting move would allow
+emptyIt final : ()(target : Buffer move * copy) = {
+  keep((target.) as move)           // takes the buffer's contents
+}
+
+owner : Buffer move
+view : Buffer * = owner              // if view inherited move...
+emptyIt(view)                        // ...this would empty owner, and nothing at this line says so
+owner.read()                         // owner would be unexpectedly empty
+```
+
+The owner learns its variable's state from the stances it writes. So an
+unmarked borrower gets only a stance that leaves the owner's value unchanged:
+`loan`, `copy`, or `deep`. For a `move` owner, that leaves only `loan`. To let
+a borrower take the contents, the owner says so where it binds:
+`mover : Buffer move & = owner as move`.
+
+Typed loop bindings and slices are references you declare too, and follow the
+same table:
+
+```zax
+each value : MyValue readonly & from values {
+  // values' elements declare no stance, so they are copy, and value gets copy
+  showValue(value)
+}
+
+messages : MyMessage move[8]
+window := messages[1..<4]       // the elements are move, so window gets loan for each
+```
+
+A loop binding over elements declared `move` would likewise get `loan`,
+unless the loop source writes `as move`.
+
+### References that stand alone
+
+A reference or borrowing raw-pointer parameter, a reference result, a member
+that is a reference or borrowing raw pointer, and a type alias of a reference
+have no single value to take a stance from. Their stance must be written; for a
+raw pointer, that is the stance of the value it points to, before `*`. An
+owning pointer, raw `move` or `last` included, owns what it points to, so its
+pointed-to value is `copy` when unmarked:
+
+```zax
+show final : ()(value : MyValue &) = {                 // error: write a stance, for example MyValue loan &
+}
+
+show final : ()(value : MyValue readonly loan &) = {   // fine
+}
+
+current final : (result : MyDocument readonly loan &)() = {
+}
+
+MyNode :: type {
+  parent : MyNode loan *
+}
+```
+
+When code takes something by reference, it is usually trying to avoid a
+duplicate, so `loan` is the common answer. A `self` result is the exception:
+it takes its stance from the call, as [results](#results) explains.
+
+Two more kinds of borrower stand alone in the same way:
+
+- **A slice parameter, member, or result:** its declaration includes the
+  stance it needs for each element, before `[]`, because a slice has no stance
+  of its own: `values : Integer loan[]`. A reference to a slice includes it in
+  the same place: `values : Integer loan[] &`.
+- **An optional reference:** its declaration always includes a stance before
+  `&`, even for a local with an initializer. A plain reference bound to one value can only
+  ever refer to that value, so it can take that value's stance. An optional
+  reference can later refer to a different value, which may allow different
+  things, so its stance is never taken from the first one:
+
+```zax
+view : MyValue readonly loan & ?           // fine: absent now; any later reference is a loan
+view .= [{ firstValue }]                   // refers to firstValue
+view .= [{ secondValue }]                  // a new reference, to a different value, same stance
+
+guess : MyValue & ? = firstValue           // error: write the stance before &
+```
+
+And for a slice parameter:
+
+```zax
+total final : (result : Integer)(values : Integer[]) = {       // error: write an element stance
+}
+total final : (result : Integer)(values : Integer loan[]) = {   // fine: total only reads
+}
+```
+
+### Receiver stances
+
+A function's receiver is a parameter bound implicitly. A version with no
+receiver stance takes `_` as `loan`, and writing `loan` there declares the
+same version: declaring both is a duplicate. [Receivers](#receivers) covers
+how a call chooses a version.
+
+### By-value parameters and `via`
+
+A by-value parameter is a new value the function owns. It has two stances:
+
+- **The parameter's stance** says what the function may build from the
+  parameter inside its body, exactly like a local's stance. It may be `loan`,
+  which pins the parameter for the length of the call.
+- **The `via` stance** says the least stance a call must write. The default is
+  `via copy`, which accepts any stance. `via loan` is an error, because lending
+  builds nothing.
+
+The stance the call writes still chooses which constructor builds the
+parameter, with the usual fallback. Three declarations decide such a call:
+
+- the parameter's `via` stance says which stances the call must write;
+- the stance declared on the caller's variable says which stances the call is
+  allowed to write;
+- the parameter's own stance says what the function may build from the
+  parameter inside its body.
+
+```zax
+myType1 : MyType copy
+myType2 : MyType move
+myType3 : MyType last
+
+func1 final : ()(value : MyType copy via move) = {
+  passByValue(value)              // fine: the function owns a copy value
+  passByValue(value as last)      // fine
+}
+
+func2 final : ()(value : MyType move via copy) = {
+  passByValue(value)              // error: the parameter's stance is move
+  passByValue(value as move)      // fine
+}
+
+func1(myType1)              // error: via move needs as move or as last
+func1(myType1 as move)      // fine
+func1(myType2)              // error: via move needs as move or as last
+func1(myType3 as last)      // fine
+
+func2(myType1)              // fine: copied into place
+func2(myType2)              // error: myType2 forbids copy
+func2(myType2 as move)      // fine
+func2(myType3 as last)      // fine
+```
+
+`via` is useful when a function needs its argument to arrive a certain way:
+
+```zax
+MyArchive :: type transfer copy deep {
+  history : MyHistory * strong      // copy shares history; deep makes its own
+}
+
+sendToWorker final : ()(archive : MyArchive via deep) = {
+  // archive shares nothing with the caller, so it may cross threads
+}
+
+sendToWorker(local)                 // error: via deep needs as deep
+sendToWorker(local as deep)         // fine
+
+push final : ()(item : MyBigBuffer via move) = {
+  // refuses silent copies of an expensive value
+}
+```
+
+`via` is only for something that is built: by-value parameters, including
+pointers passed by value, and results. A reference is never built, so `via`
+on a reference parameter, a reference result, or a receiver is an error; the
+stance before `&` already requires the call to write it:
+
+```zax
+take final : ()(item : MyItem copy via move) = {
+}
+// by value: the call must write as move or as last
+
+hold final : ()(item : MyItem move &) = {
+}
+// reference: move & already requires as move
+
+broken final : ()(item : MyItem loan & via move) = {
+}
+// error: a reference isn't built, so via has nothing to constrain
+```
+
+Overloads may differ only in `via`. A call uses the most specific `via` it
+satisfies: a call written `as last` prefers `via last` over `via copy`, and a
+call with no stance uses `via copy`.
+
+`via` is needed only where one author writes the stance and another declares
+the value. A lambda capture such as `[[ source as last: captured ]]` and a
+loop source such as `each … in source as last` write both in one place, so
+they have no `via`. A lambda's own parameters are ordinary parameters.
+
+Composition also uses the word `via`, as in `= via fuel.refill`, always after
+`=` in a function definition; a parameter's `via` always follows a type.
+
+### Type aliases
+
+A type alias can carry a stance, so a project can name a kind of variable
+once instead of repeating the stance on every declaration:
+
+```zax
+OwnedPayload :: alias type Payload move
+// a Payload that must be moved or finished, never copied
+
+send final : ()(payload : Payload) = {
+}
+
+draft : OwnedPayload
+send(draft)            // error: draft was declared through OwnedPayload, which is move
+send(draft as move)    // fine
+```
+
+An alias can also be built from another alias, replacing its stance. When the
+alias is a reference, the stance applies to the referred-to value, the
+nearest layer that can carry one:
+
+```zax
+DeepView :: alias type Payload readonly deep &
+CopyView :: alias type DeepView copy        // CopyView is Payload readonly copy &
+```
+
+Declaring or using an alias copies nothing; it only changes what declarations
+that use it allow. The order in which alias properties combine is explained in
 [declarations and bindings](declarations-and-bindings.md#exact-aliases-and-property-overlays).
 
-## Projection and aliases
+### Inferred declarations
 
-When member access starts from a by-value declaration, the declaration's stance
-becomes the default for any member that has no explicit stance:
+An inferred declaration such as `stored := makeMessage()` takes its
+initializer's type, never a declared stance, so `stored` is an ordinary `copy`
+variable. To restrict it, write the stance:
+`stored : Message move = makeMessage()`. The exception is a reference, raw
+pointer, or slice bound to one visible value, which takes a stance from that
+value as [references you declare](#references-you-declare) describes. Complete
+inference belongs to
+[declarations and bindings](declarations-and-bindings.md).
+
+The same holds for the elements of a new array. Its elements are new places,
+so they start unmarked, even when they were built by moving:
 
 ```zax
-package : Package move
-
-ship(package.label) // label offers move when its declaration has no stance
+messages : MyMessage move[4]
+moved := messages as move              // moved is a MyMessage[4]: its elements are copy
+kept : MyMessage move[4] = messages as move   // write the stance to keep the restriction
 ```
 
-An explicit member stance wins:
+A generic type parameter deduced from an argument works the same way: it gets
+the argument's type, not the stance declared on the argument's variable.
+`keepAll(messages as move)` deduces `MyMessage` for an element type, not
+`MyMessage move`. A stance reaches a type parameter only when the type argument
+is stated explicitly as an alias that carries one.
+
+### Transfer lists on types and identities
+
+A type can list, in its definition, every transfer it allows:
+
+```zax
+MyOwnedFile :: type transfer move {
+  handle : Integer
+}
+
+inspectFile final : ()(file : MyOwnedFile readonly loan &) = {
+}
+
+useFile final : ()() = {
+  file : MyOwnedFile
+  inspectFile(file)                    // fine: a loan builds nothing
+  other : MyOwnedFile = file           // error: MyOwnedFile has no copy
+  owner : MyOwnedFile = file as last   // fine: falls back to move; file is finished
+}
+```
+
+What this means for code that uses the type:
+
+- a stance left out of the list doesn't exist for the type: writing an
+  operation for it in the type, or adding one from a partial, is an error,
+  and fallback passes over it;
+- you can still lend the value, call its functions that take a loan, and use
+  its other constructors;
+- listing a stance allows the operation but does not create it: if a member
+  cannot be copied, a type that lists `copy` still has no generated copy, and
+  that is an error only where something tries to copy; and
+- a stance that is listed but not yet written is reserved: the compiler treats
+  it as existing when deciding whether you must write a stance.
+
+The stances are written in the order `copy move last deep`, right after the
+`type` keyword and before any `seal` clause. The full rules are in
+[construction, replacement, and destruction](construction-and-destruction.md#declaring-which-transfers-a-type-allows).
+An identity may declare its own list, which turns a copyable underlying type
+into a move-only kind wherever its values are stored, as
+[transfer lists on identities](identity-types.md#transfer-lists-on-identities)
+explains.
+
+## Members
+
+A member follows its own declared stance, whoever reaches it. A stance on the
+containing value does not pass down to its members:
 
 ```zax
 Package :: type {
-  label : Label copy
+  label : Label move
+  weight : Integer
 }
 
 package : Package move
-ship(package.label) // copy
+total := package.weight            // fine: weight declares no stance
+// each call below is a separate alternative
+ship(package.label)                // error: label's own declaration is move;
+                                   // write `as move` or `as last`
+ship(package.label as move)        // fine
 ```
 
-A use-site restatement is strongest:
+Whether a member can be moved or finished through a reference depends on
+writable access, not on owning the whole value. The limit on a borrower
+protects what the caller tracks, which is its whole variable. A caller that
+grants writable access has already accepted that members may change in any
+way, including being emptied by assignment:
 
 ```zax
-ship(package.label as last)
+keepPayload final : ()(payload : Payload) = {
+}
+
+refresh final : ()(input : Message mutable writable copy &) = {
+  keepPayload(input)                     // error: only copy was given for the whole message
+  keepPayload(input.payload as move)     // fine: writable access already allows emptying payload
+}
+
+inspectOnly final : ()(input : Message readonly copy &) = {
+  keepPayload(input.payload)             // fine: copies the member
+  keepPayload(input.payload as move)     // error: readonly access can't change payload
+}
 ```
 
-The precedence is:
+At the call site, the compiler cannot see that `payload` was left emptied,
+just as it cannot see that a function emptied a member through ordinary
+writable access. What is left in the members is up to the function and the
+type. Destructors and replacement constructors already have to cope with
+whatever `last` leaves behind.
 
-1. use-site restatement;
-2. explicit member declaration stance;
-3. stance inherited from the containing by-value declaration;
-4. implicit `copy`.
-
-A reference is not another by-value declaration. It aliases the same place but
-has its own declaration stance, so creating a reference does not silently carry
-destructive intent from the declaration used to initialize it:
+Pinning applies to the whole value, not its members:
 
 ```zax
-owner : Buffer move
-view : Buffer mutable writable & = owner
+MyTank :: type {
+  fuel : MyFuel
+}
 
-inspect(view)       // copy/default
-consume(view as move)
+pinned : MyTank loan
+keep(pinned)                  // error: nothing may be built from pinned
+keep(pinned.fuel as move)     // fine: fuel follows its own stance
 ```
 
-The alias must still preserve the referent's actual mutability, place, and access
-qualifications.
+Array elements behave like members: each follows the element stance written
+before `[`, and a stance on the array covers only transfers of the whole
+array. One rule is stricter for elements. Through a writable reference to
+someone else's array, a function may move an element out, but may not finish
+it with `as last` unless the caller gave up the whole array:
+
+```zax
+refreshFirst final : ()(values : MyMessage[0..] mutable writable loan &) = {
+  consume(values[0] as move)               // fine: the element stays usable
+  consume(values[0] as last)               // error: a borrowed array allows move, not last
+}
+```
+
+The difference is in who defines the code that later uses the finished
+value. A finished member sits inside a value whose type defines how it is
+copied, replaced, and destroyed, and those operations must already cope with
+a member left finished, as described above. A finished element would sit
+inside an array, and the language itself implements copying, iterating, and
+destroying an array; those operations expect every element to be live. A member of an element is
+still a member, and follows the member rule: the element's type must cope
+with it.
+[Finishing elements in place](arrays-and-slices.md#finishing-elements-in-place)
+explains what a function does instead.
+
+### Bindings the language creates
+
+Some names are created for you, such as the name a variant `case` gives to the
+payload, or an untyped loop variable. Such a name is just another way to write
+the member or element it refers to. Using it behaves exactly like writing that
+member out in full: the member's own stance applies, and so does any loan you
+reached it through:
+
+```zax
+MyOwnerChoice :: variant {
+  owner : MyPayload * unique
+  unavailable : MyUnavailable
+}
+
+adopt final : ()(target : MyPayload * unique) = {
+}
+
+message : MyOwnerChoice
+
+switch message {
+  case owner {
+    // each call below is a separate alternative
+    adopt(owner as move)   // same as adopt(message.owner as move)
+    adopt(owner)           // error: no stance means copy, and a unique pointer cannot be copied
+  }
+}
+
+inspectChoice final : ()(message : MyOwnerChoice readonly loan &) = {
+  switch message {
+    case owner {
+      adopt(owner as move) // error: message is a readonly loan, so message.owner cannot be changed
+    }
+  }
+}
+```
+
+A stance on an iteration source, such as `in messages as last`, still means
+that stance at each use.
 
 ### Compatible whole values and anchored regions
 
-A whole-source structural recast preserves its offered transfer stance.
+A value declared `compatible shape` may be passed where another type with the
+same layout of members is expected, without converting it. Passing the whole
+value this way keeps the stance you wrote: if you write `as move` on the
+value, the function that receives it as the other type also gets `move`.
 
-An anchor can select one interior region while excluding surrounding state:
+An anchor, written `value anchor .member`, selects one region in the middle
+of a value, starting at that member, and leaves out the rest:
 
 ```zax
 PayloadSummary :: type {
@@ -766,41 +1869,50 @@ Packet :: type {
   trailer : Integer
 }
 
-consumePayloadSummary final : ()(
-  payload : PayloadSummary readonly & copy
-) = {
+consumePayloadSummary final : ()(payload : PayloadSummary) = {
 }
 
-packet : Packet last compatible shape
-consumePayloadSummary(packet) // error: complete Packet is not PayloadSummary
-consumePayloadSummary(packet.payloadSize) // error: payloadSize is only U32
-consumePayloadSummary(packet anchor .payloadSize)
+packet : Packet compatible shape
+consumePayloadSummary(packet)                      // error: complete Packet is not PayloadSummary
+consumePayloadSummary(packet.payloadSize)          // error: payloadSize is only U32
+consumePayloadSummary(packet anchor .payloadSize)  // copies the region
 ```
 
-The anchor starts at `payloadSize` and spans the sibling
-`payloadChecksum` member because the consumer already requires one complete
-`PayloadSummary`. No `PayloadSummary` member exists inside `Packet`;
-`packet.payloadSize` alone cannot supply it.
+The anchor starts at `payloadSize` and spans the sibling `payloadChecksum`
+member because the consumer requires one complete `PayloadSummary`. No
+`PayloadSummary` member exists inside `Packet`; `packet.payloadSize` alone
+cannot supply it.
 
-The anchored view excludes `header` and `trailer`. It therefore receives
-ordinary `copy` rather than inheriting the complete `Packet`'s `last`:
-terminally consuming the middle region alone might leave excluded state unable
-to complete `Packet` destruction.
+The region is treated like a member: with no stance written, it is copied,
+and it does not take a stance from `packet`. Taking the middle region with
+`as last` could leave `header` and `trailer` in a state where `packet` cannot
+be destroyed correctly. So `(packet anchor .payloadSize) as last` is allowed
+only when something guarantees that `packet` stays safe to destroy afterward.
 
-An explicit `(packet anchor .payloadSize) as last` request is viable only when the
-applicable source contract establishes that complete-source terminal guarantee.
-A result declaration may combine `last` with one default anchor to publish that
-contract. A caller-selected different anchor does not inherit it.
+A function can give that guarantee for one anchor of the value it returns, by
+naming the anchor on its result:
 
-If conversion selects `copy`, the region remains `copy` even when the outer
-declaration ordinarily offers `last`. Complete compatibility and anchor behavior
-is defined by
+```zax
+makePacket final : (
+  result :
+    Packet last
+    compatible layout
+    anchor .payloadSize
+)() = {
+}
+```
+
+`compatible layout` lets callers view the result as another type with the same
+layout, as `compatible shape` does for a variable. A caller of `makePacket`
+may take the `payloadSize` region with `last`. If the caller picks a different
+anchor, the guarantee does not apply. Compatible shapes and anchors are
+explained in
 [Zax structural shapes and compatibility](structural-shapes-and-compatibility.md#transfer-stance-and-anchored-regions).
 
 ### Explicit composition wrappers
 
-A composition `via` or `= existing` declaration may accept a complete outer
-value and pass one contained member to the selected operation:
+A composition `via` or `= existing` declaration can take a whole outer value
+and pass one of its members on to another operation:
 
 ```zax
 Tank :: type {
@@ -808,83 +1920,383 @@ Tank :: type {
 
   refill final : ()(source : Tank) = via fuel.refill
 }
+// the generated body behaves like: _.fuel.refill(source.fuel as last)
 ```
 
-The wrapper first establishes its by-value `source` parameter under the visible
-outer stance. Automatic mapping to `source.fuel` is available because `fuel` is
-`preferred`; `own` alone would not create an expected-input route. A written
-body may always pass `source.fuel` explicitly. The selected member is then
-offered according to the outer input shape:
+`refill` on a `Tank` is written as "do `fuel.refill`": the compiler generates
+the body. It can find `source.fuel` automatically because `fuel` is marked
+`preferred`, which names it as the member to use when the wrapper needs one.
+[Composition](composition.md) explains `preferred` and the related `own`. A
+hand-written body can always pass `source.fuel` itself. The generated wrapper
+writes a stance when it passes the member on, chosen by how the outer
+parameter is declared:
 
-| Outer input | Offer made for the selected member |
+| Outer parameter | Stance the wrapper writes for the member |
 | --- | --- |
-| By-value `copy`, `move`, or `last` | `last` |
-| By-value `deep` | `deep` |
-| Reference-shaped input | The caller's exact authorization |
+| By value, with any stance except `deep` | `last` |
+| By value, declared `deep` | `deep` |
+| By reference | the stance the outer reference was given |
 
-Offering the member as `last` tells the contained operation that this is its
-final opportunity to reuse resources from the wrapper's temporary outer value.
-Normal fallback still applies:
+A by-value `source` belongs to the wrapper, and passing its member on is its
+last use, so the wrapper writes `last` and the member's operation may reuse
+its resources. That holds even for a pinned `source`, because members follow
+their own stance. The usual fallback applies, and nothing is free: if the
+call writes no stance, building `source` copies the `Tank`, and the member's
+operation may copy `fuel` again.
 
-```text
-last -> move -> copy
-```
+An outer `deep` parameter passes its member on as `deep`, never as `last`. An
+outer `move` reference passes its member on as `move`, never as anything
+else.
 
-The operation need not accept that opportunity. A `copy` wrapper can therefore
-perform one copy to establish the outer parameter and another copy when the
-contained operation consumes the member.
-
-An outer `deep` parameter remains `deep`; it is never changed to `last`. A
-reference-shaped `move` likewise remains `move` rather than gaining stronger
-authority.
-
-The wrapper destroys the remaining outer value in a valid terminal-member state.
-Complete route eligibility and the contained-operation result rules belong to
+When the wrapper returns, it destroys what is left of `source`, including the
+finished member. When the wrapper can be generated, and how results are
+passed back, are explained in
 [Zax composition](composition.md#forwarding-values-stances-and-results).
-A custom destructor that cannot accept that terminal-member state makes the
-mechanical mapping unavailable; the container must use a written wrapper that
-performs the required policy explicitly.
+If the type's destructor cannot handle a finished member, the wrapper cannot
+be generated, and the type must write the wrapper's body by hand.
 
-## Receiver stance
+## By value and by reference
 
-A type-defined function has an implicit input: the current instance on which it
-acts. The value before a member call is that **receiver operand**. A programmer
-may want different implementations when the receiver requests independent
-copying, permits resource transfer, or offers final resource reuse, so receiver
-stance participates in selection:
+A by-value parameter gives the function its own value. A reference parameter
+gives it access to the caller's value. A function may have either, or
+overloads with both.
+
+For a by-value parameter, three separate things happen when the function is
+called:
+
+1. **Choosing the function.** A call must write at least the parameter's
+   `via` stance, as [by-value parameters](#by-value-parameters-and-via)
+   shows.
+2. **Building the parameter.** The stance the caller wrote chooses which of
+   the type's constructors builds the parameter, with the usual fallback. A
+   `via move` parameter called with `as last` still runs the `last` constructor
+   if the type has one.
+3. **Inside the function.** The parameter's own stance says what the function
+   may build from it.
+
+The type's constructor builds the parameter, and that constructor receives a
+reference to the caller's variable. That is how a `move` or `last` constructor
+takes the contents out of the caller's variable. By-value parameters are built
+exactly the way local variables are:
 
 ```zax
-document : Document deep
-document.publish()
+MyMoveOnlyType :: type transfer move {
+  handle : Integer
 
-(document as copy).publish()
+  +++ final : ()(source : MyMoveOnlyType mutable writable move &) = {
+    // source refers to the caller's variable; take the handle and leave
+    // source empty
+  }
+}
+
+take final : ()(input : MyMoveOnlyType) = {
+}
+
+myMoveOnlyType : MyMoveOnlyType
+// each call below is a separate alternative
+take(myMoveOnlyType as move)   // the move constructor builds input; myMoveOnlyType is empty
+take(myMoveOnlyType)           // error: no copy constructor exists
 ```
 
-The first call gets `deep` from `document`'s declaration and may select a
-`deep`-receiver `publish`. The second restates `copy` for that one receiver use.
-Parameter and result stances occupy separate callable slots and do not change.
+With the declarations from
+[when a stance must be written](#when-a-stance-must-be-written):
 
-A type may declare exact receiver variants:
+| Type | Parameter | Implicit | `as move` | `as last` | Last use needs a stance? |
+| --- | --- | --- | --- | --- | --- |
+| `Message` | no `via` | copy runs | move runs | move runs (no `last`) | Yes: `last` would move instead of copy |
+| `Message` | `via move` | error: requires at least `move` | move runs | move runs | Already required at any use |
+| `Integer` | no `via` | copy runs | copy runs | copy runs | No |
+| `Integer` | `via move` | error: requires at least `move` | copy runs | copy runs | Already required at any use |
+| `MyOwnedFile` | no `via` | error: no copy | move runs | move runs | Already required at any use |
+| `MyOwnedFile` | `via move` | error: requires at least `move` | move runs | move runs | Already required at any use |
+
+The caller's variable ends in the state left by the operation that ran, except
+that `as last` always leaves it finished.
+
+A reference parameter refers directly to the caller's variable. Nothing is
+built, and the function may change or take from the caller's value as far as
+the reference's stance allows:
+
+```zax
+prepareForSend final : ()(input : Message mutable writable move &) = {
+  sendPayload(input.payload as move)   // takes from the caller's message
+}
+```
+
+A by-value parameter declared `via deep` is built as a complete independent
+copy before the function starts. A readonly `deep &` reference is often
+better: nothing is copied up front, and the function makes independent copies
+of just the parts it needs:
+
+```zax
+prepareTemplate final : ()(input : Archive readonly deep &) = {
+  archiveHistory(input.history as deep)
+}
+```
+
+### Choosing value or reference
+
+Suppose a function has two overloads, one taking a `mutable writable move &`
+reference and one taking a by-value `via move` parameter, and the caller's
+variable is mutable and writable. A call with `as move` could use either. The
+reference overload is chosen, because it does not build another value:
+
+```zax
+prepareForSend final : ()(input : Message mutable writable move &) = {
+}
+
+prepareForSend final : ()(input : Message via move) = {
+}
+
+prepareForSend(message as move)   // the reference form
+```
+
+`as` can also take a qualifier: `message as readonly` is `message` seen
+through a readonly path. Writing it rules out the mutable reference overload.
+The by-value overload is then used, and its parameter is built by copying,
+because `Message`'s move constructor takes a `mutable writable` source and
+cannot be used through a readonly path:
+
+```zax
+prepareForSend((message as readonly) as move)
+```
+
+Matching the stance is only one of the things the compiler compares when it
+chooses between overloads, alongside the argument's type and qualifiers. A
+better stance match never wins over a worse type match:
+
+```zax
+send2 final : ()(input : Message) = {
+}
+
+send2 final : ()(input : Packet via last) = {
+}
+// a Message converts to a Packet
+
+send2(message as last)
+// error: ambiguous; the first matches the type exactly, the second matches
+// the stance exactly, and neither is better at both
+```
+
+The complete overload rules are in
+[function invocation](function-invocation.md#transfer-aware-value-and-reference-parameters).
+
+## Receivers
+
+A function defined in a type has a hidden input: the instance it is called on,
+written before the dot in `draft.publish()`. That instance is the
+**receiver**, and it behaves like a parameter that is bound implicitly. A
+type may want different versions of a function depending on whether the
+receiver is lent, copied, moved, or finished, so a function can declare a
+receiver stance after its signature:
 
 ```zax
 Document :: type {
-  publish final : ()() deep = {
-    _.content.prepare()
+  publish final : ()() = {
+    // no receiver stance: _ is a loan
   }
 
-  publish final : ()() copy = {
-    _.content.prepare()
+  publish final : ()() deep = {
+    // _ was given deep
+  }
+}
+
+draft : Document
+draft.publish()               // the version with no receiver stance
+(draft as deep).publish()     // the deep version
+```
+
+A call chooses a version the same way an argument chooses a parameter:
+
+- **No stance written:** the receiver is treated as written `copy` where the
+  value allows a copy, and otherwise it is lent. A version with no receiver
+  stance always qualifies.
+- **A stance written:** a version qualifies when the call's stance allows what
+  that version takes, along `copy`, `move`, `last`, and the value's own stance
+  allows the version's stance. A `last` version never serves a call written
+  `as move`, because the caller expects a usable value afterward.
+- **Among the versions that qualify, the closest to the written stance wins.**
+
+```zax
+MyCounter :: type {
+  foo final : ()() = {
+  }
+
+  foo final : ()() copy = {
+  }
+}
+
+plain : MyCounter            // copy
+locked : MyCounter move
+
+plain.foo()                  // the same as (plain as copy).foo(): the copy version
+locked.foo()                 // locked forbids copies, so it is lent: the version with no receiver stance
+```
+
+If a type has only a `copy` version, a call with no stance on a value that
+allows copies uses it. On a value that forbids copies, that call is an error.
+
+**`move`, `last`, and `deep` versions are chosen only when the call writes the
+stance.** The variable's declared stance only limits what may be written:
+
+```zax
+MyDocument :: type {
+  doSomething final : ()() = {
+  }
+  // lends _
+
+  doSomething final : ()() move = {
+  }
+  // may move from _
+}
+
+document : MyDocument
+document.doSomething()                 // no stance written: the copy rule applies, and the
+                                       // version with no receiver stance lends document
+(document as move).doSomething()       // the move version
+(document as last).doSomething()       // the move version: it takes no more than last, and it
+                                       // is closer than the version with no receiver stance
+
+fixed : MyDocument last
+fixed.doSomething()                    // lends fixed
+(fixed as last).doSomething()          // the version with no receiver stance: fixed doesn't allow a move
+```
+
+A call with no stance never finishes or empties the receiver, whatever the
+variable was declared with. A reader of `document.doSomething()` can rely on
+nothing having been moved out of `document`, and on it not being finished; a
+version with writable access may still change its contents.
+
+Adding a `copy` version to a type can change which version an existing call
+with no stance uses, on a value that allows copies. A `copy` version cannot
+change the caller's value, so the caller's code stays correct.
+
+At a last use, the intent rule applies to receivers just as to arguments: if
+`as last` would call a different version, a call with no stance must state
+one.
+
+A function's receiver stance, parameter stances, and result stances are
+separate; each describes its own input or output.
+
+### `_` is the receiver path
+
+Inside the function, `_` stands for the receiver exactly as the caller wrote
+it, with the same permissions. `_` is a borrower: it may be written with the
+stance its version was given, or lent:
+
+```zax
+keepShape final : ()(shape : Shape) = {
+}
+
+showShape final : ()(shape : Shape readonly loan &) = {
+}
+
+Shape :: type {
+  describe final : ()() readonly = {
+    showShape(_)    // fine: lends the receiver on
+    keepShape(_)    // error: _ is a loan; keepShape would copy it
   }
 }
 ```
 
-Receiver stance is independent from parameter and result stances.
+Inside a `move` or `last` version, a use of `_` with no stance lends it,
+because `_` was not given `copy`; taking from `_` must be written:
+
+```zax
+Document :: type {
+  publish final : ()() last = {
+    _.inspect()                      // no stance: lends _
+    (_ as last).finishPublishing()   // calls finishPublishing's last version on _
+  }
+}
+```
+
+### Passing the receiver on
+
+A call on a receiver reads as the value doing something, not as the value
+being given away. A reader of `(task as last).submit()` cannot tell that
+`submit` hands `task` to a queue. So when a function passes the whole `_` on
+with `move` or `last`, it states that the hand-off is deliberate, with an
+[intent acknowledgement](intent-acknowledgements.md):
+
+```zax
+Task :: type {
+  submit final : ()() last = {
+    intent<receiver-transfer>{
+      queue.push(_ as last)        // gives the task to the queue
+    }
+  }
+
+  snapshot final : (result : Task)() copy = {
+    return _ as copy               // copy leaves _ unchanged: no acknowledgement
+  }
+}
+```
+
+Without the acknowledgement, `queue.push(_ as last)` is an intent error. The
+same applies through a reference made from `_`:
+
+```zax
+// inside a last version
+myself : Task mutable writable last & = _ as last
+myself.prepare()                   // a call on myself, not a hand-off: fine
+intent<receiver-transfer>{
+  adopt(myself as last)            // passes _ on
+}
+```
+
+The acknowledgement is not needed for:
+
+- **a call on `_`**, such as `(_ as last).finishPublishing()` above. If
+  `finishPublishing` passes `_` on, its own body has the acknowledgement, so
+  every hand-off is acknowledged once, where it happens;
+- **members**, such as `send(_.buffer as last)`, which follow their own
+  stance;
+- **`copy` and `deep`**, which leave `_` unchanged.
+
+Where `_` is a loan, passing it on with `move` or `last` is an error, and an
+acknowledgement does not change that.
+
+### `self` chains
+
+A function declared with a `self` result returns its receiver, so calls can be
+chained. The stance written at the start of the chain is carried along, and
+the variable counts as finished only once the whole expression is done:
+
+```zax
+MyFoo :: type {
+  process final : (result self : MyFoo &)() last = {
+    return _
+  }
+
+  doSomething final : (result self : MyFoo &)() last = {
+    return _
+  }
+
+  myOhMy final : (result : MyValue)() last = {
+    // the end of the chain: may take everything from _
+  }
+}
+
+foo : MyFoo
+takeTheLast := (foo as last).process().doSomething().myOhMy()
+// each call gets foo written as last and picks its last version;
+// foo counts as finished once the whole expression is done
+```
+
+A version that returns `self` must leave `_` usable for the next call in the
+chain. [Results](#self-results-carry-the-callers-variable) covers `self`
+results in full.
 
 ### Receiverless `once` calls
 
-A receiverless type call has no source declaration from which to obtain a
-stance. It synthesizes the containing type's Nothing receiver under `copy`
-before callable selection:
+A `once` function can be called on the type itself, as in
+`MyResource.inspect()`, with no instance. There is then no variable to write a
+stance on, so it is a call with no stance. The receiver is the type's Nothing
+instance, a stand-in value that every type has for calls like this. It is
+nobody's value, so it is pinned: a call on the type lends it and uses the
+version with no receiver stance, even when the type also has a `copy`
+version:
 
 ```zax
 MyResource :: type {
@@ -895,321 +2307,324 @@ MyResource :: type {
   }
 }
 
-MyResource.inspect()
-MyResource.consume() // error: receiverless copy cannot select exact last
+MyResource.inspect()  // the version with no receiver stance: the Nothing instance is lent
+MyResource.consume()  // error: the Nothing instance is pinned, and consume requires last
 ```
 
-An instance-qualified call retains its actual receiver stance:
+A call on an instance uses the stance written on that instance:
 
 ```zax
 (resource as last).consume()
 ```
 
-No runtime rule turns `last` into `copy`. The invocation route determines the
-offered stance statically, and aliases or bound callable values preserve
-that route. Complete receiverless and Nothing-instance behavior is defined by
+The compiler decides the receiver's stance from how the call is written, not
+at run time, and an alias or stored function value keeps the same decision.
+Calls on a type and Nothing instances are explained in
 [Zax Nothing instances](nothing-instances.md#receiver-stance-is-statically-known).
 
-### Compiler-created temporary receivers
+## Results
 
-A directly constructed compiler-managed unnamed by-value temporary has a
-structurally known end: its lifetime completes after its one complete consumer.
-That temporary inherently offers `last`. This is a stable property of the source
-form, not liveness analysis applied to a named declaration.
+A result is a value the function owns and fills in. When the caller uses the
+result to start a new variable, the two are the same value. So **a result has
+one stance, with the same meaning inside the function and for the caller**.
+The function may never do with `result` what the caller couldn't do with it:
 
 ```zax
-Source :: type {
-  get final : (
-    result : Payload copy
-  )() copy = {
-    // Preserve a named receiver and produce a copy-stanced result.
-  }
-
-  get final : (
-    result : Payload last
-  )() last = {
-    // Reuse resources from a receiver whose temporary lifetime is ending.
-  }
+makeMessage final : (result : Message move)(source : Message readonly copy &) = {
+  result.+++(source as copy)   // fill it in
+  cache.store(result)          // error: result is move, so nothing may be copied from it
 }
 
-fromTemporary := (: Source).get()
-
-source : Source
-fromNamed := source.get()
-```
-
-The anonymous `(: Source)` receiver offers `last` without a programmer-written
-restatement and may select the `last` receiver variant. The named `source` uses
-its declaration stance, implicitly `copy` here.
-
-The selected receiver variant can change how it produces its result. The
-`last`-receiver `get` may transfer receiver resources into a `last` result, while
-the `copy` receiver preserves its source and returns a `copy` result.
-
-A programmer may deliberately restate another stance on the temporary:
-
-```zax
-fromTemporaryCopy := ((: Source) as copy).get()
-```
-
-### Unstanced receiver fallback
-
-An unstanced receiver declaration is the fallback for every receiver stance:
-
-```zax
-Document :: type {
-  publish final : ()() = {
-    _.content.prepare()
-  }
-}
-```
-
-Its body uses `copy` stance. It does not fork its implementation according to
-the stance that caused fallback.
-
-An exact `copy` receiver and an unstanced fallback are distinct:
-
-```zax
-Document :: type {
-  publish final : ()() = {
-    // Fallback for any receiver stance.
-  }
-
-  publish final : ()() copy = {
-    // Exact copy receiver.
-  }
-}
-```
-
-An implicit or explicit `copy` receiver selects the exact `copy` variant.
-`deep`, `move`, or `last` may use the unstanced fallback:
-
-```zax
-ordinary : Document
-deepDocument : Document deep
-
-ordinary.publish()     // exact `copy` receiver
-deepDocument.publish() // unstanced fallback if no exact `deep` version exists
-```
-
-Receiver selection does not use the source fallback ladder. An exact `move`
-receiver does not service `last`, and an exact `last` receiver does not service
-`move`.
-
-### Stance inside a receiver body
-
-| Selected receiver declaration | Ordinary nested receiver use |
-| --- | --- |
-| `copy` | `copy` |
-| `deep` | `deep` through unstanced projections |
-| `move` | `copy` unless explicitly renewed |
-| `last` | `copy` unless explicitly renewed |
-| Unstanced fallback | `copy` |
-
-`move` and `last` select the current implementation, but each nested call is
-another consumer:
-
-```zax
-Document :: type {
-  publish final : ()() last = {
-    _.inspect()
-    (_ as last).finishPublishing()
-  }
-}
-```
-
-This prevents an innocent nested helper from taking resources before the body
-reaches its intended transfer site and matches named `move`/`last` references.
-
-## Results and forwarding
-
-A result declaration stance becomes active when its slot is constructed and is
-also the produced result stance:
-
-```zax
-makeMessage final : (
-  result : Message move
-)() = {
+makeFree final : (result : Message)(source : Message readonly copy &) = {
   result.+++(source as copy)
-  inspect(result)
+  cache.store(result)          // fine: an unmarked result is copy
+}
+// cache.store takes a Message by value
+```
+
+**`via` on a result** names the least stance the function's own `return` must
+write when it builds `result`. That is the same meaning as on a parameter,
+where the call builds the value. The function may also build `result`
+directly with `result.+++()`:
+
+```zax
+giveMeResult final : (result : MyType loan via copy)() = {
+  builtUpValue : MyType move
+  doStuff(builtUpValue)
+  return builtUpValue as last    // via copy accepts last
+}
+
+makeBig final : (result : MyBigBuffer via move)() = {
+  return cached                  // error: no stance means copy; the return must write as move or as last
+  return cached as move          // fine
 }
 ```
 
-The `copy` restatement controls construction of `result`. Once constructed,
-`result` ordinarily offers `move`, including after return.
+**The caller's variable may declare its own stance,** because stances
+describe places. The exception is a `loan` result: nothing may be built from
+it, so the caller's variable must be that same value, declared `loan`, and
+the result is built directly into it:
 
-For a callable declaration with a body, that internal stance behavior is minted
-once with the implementation. A compatible visible prototype may present a
-different outward result stance when call-boundary mapping can satisfy it, but it
-does not reprocess the body or change any internal operation selected from
-`result`.
+```zax
+stored : Message = makeMessage()             // fine: stored is an ordinary copy variable
+pinned : Message loan = makeMessage()        // fine
+myResult : MyType loan = giveMeResult()      // fine: the same value; nothing is built from result
+kept : MyType = giveMeResult()               // error: nothing may be built from a loan result
+```
 
-For example, an implementation minted with a scheduled raw `last` result may be
-exposed as explicit `copy` for deliberately borrowed caller use. The minted body
-retains its original stance and scheduled replacement behavior; the alias
-changes only outward mapping. Caller lifetime analysis still rejects a copied
-raw pointer that would outlive producer cleanup.
+Building a result straight into the caller's variable is otherwise optional,
+so a `loan` result is the one case where it is required. Chaining in one
+expression, as in `giveMeResult().fooize().streamline()`, and a
+[`using`](using.md) block also work with a `loan` result.
 
-Forwarding crosses two declarations:
+When a function returns another function's result, two declarations are
+involved:
 
-- the producer result stance controls transfer into the forwarding result slot;
-- the forwarding result declaration controls what its caller receives.
+- the inner function's result stance decides how the outer function's result
+  is built;
+- the outer function's result stance decides what its own caller may build
+  from it.
 
 Result construction, mapping, and completion are defined by
 [function invocation](function-invocation.md).
 
-Exceptional handling and forwarding use exactly this rule:
+A failure result works the same way. Here the failure value is a `unique`
+pointer, which cannot be copied:
 
 ```zax
-value := operation() catch failure: localFailure: {
-  report(localFailure)
+openResource final : (
+  resource : MyResource * unique last,
+  failure except : MyOpenError * unique last
+)(
+  name : String readonly loan &
+) = {
+  if cannotOpen(name)
+    except failure: makeOpenError(name) as last
+
+  return makeResource(name) as last
+}
+
+resource := openResource(name) catch failure {
+  error : MyOpenError readonly loan & = failure.   // failure. is the value the pointer refers to
+  report(error)
   return
 }
-
-value := operation() except failure: outerFailure:
 ```
 
-No implicit `move` or `last` is added. The producer exceptional result stance
-controls transfer into `localFailure` or `outerFailure`; an outer exceptional
-result declaration then controls what its caller receives. Move-only and owning
-payloads therefore state a viable result stance in their callable prototypes.
-
-Conditional elision may construct directly in the handler or outer exceptional
-destination. Provisional cleanup responsibility transfers outward only after
-that mapping succeeds. Complete exceptional behavior is taught by
+The `catch` block receives the failure value as a temporary, as
+[temporaries](#temporaries) describes. Failures are explained in full in
 [Zax exceptional result flow](except.md#transfer-ownership-and-references).
 
-### Terminal opportunity when mapping a result
+A reference result is a borrower and must write its stance, as in
+`current final : (result : MyDocument readonly loan &)()`. The usual lifetime
+rules for returned references apply.
 
-A function result exposes the stance written in its producer prototype.
-Omission still means implicit `copy`; a caller does not silently rewrite that
-public result contract to `last`.
+### `self` results carry the caller's variable
 
-An owned by-value result slot is nevertheless temporary source storage. At the
-downstream mapping boundary, the compiler can see both:
-
-- that mapping is structurally the result slot's final consumer; and
-- whether offering `last` would materially change the accepted destination
-  contract.
+A function declared with a `self` result returns its receiver, so calls can be
+chained, as in a builder:
 
 ```zax
-consume final : ()(
-  input : Payload readonly & copy
-) = {
+Builder :: type {
+  name : String
+  size : Integer
+
+  setName final : (result self : Builder &)(name : String readonly loan &) = {
+    _.name = name
+    return _
+  }
+
+  setSize final : (result self : Builder &)(size : Integer) = {
+    _.size = size
+    return _
+  }
+
+  build final : (result : Product)() move = {
+    // takes the parts out of the builder
+  }
 }
 
-consume final : ()(
-  input : Payload mutable writable & last
-) = {
-}
-
-makePayload final : (
-  result : Payload
-)() = {
-  // Implicit `copy` result stance.
-}
-
-consume(makePayload())
-// intent error: this by-value result could select the `last` consumer,
-// but the producer result left its stance implicit
+builder : Builder
+product := (builder as move).setName(name).setSize(size).build()
 ```
 
-The producer can declare an API-wide result stance:
+The result of `setName` is `builder` itself, exactly as the caller wrote it:
+the same variable, the stance written on it, here `as move`, and its
+qualifiers. So the `move` written at the start of the chain reaches `build`,
+the call at the end. `setName` and `setSize` only pass `builder` along; they
+do not use up the `move`. A `readonly` function that returns `self`, called on
+a writable variable, likewise hands back a writable path, because the result
+is the caller's own variable. A `self` result therefore declares no stance:
+it takes its stance from the call.
+
+Because a `self` result is the variable, everything that applies to a use of
+the variable applies at the end of the chain:
 
 ```zax
-makePayload final : (
-  result : Payload last
-)() = {
+// Message.prepare returns self, and relay takes a Message by value;
+// each line below is a separate alternative, at message's last use
+relay(message)                       // error: state a stance
+relay(message.prepare())             // the same error: relay still receives message
+relay((message as last).prepare())   // fine
+relay(message.prepare() as last)     // fine: the same stance, written later in the chain
+```
+
+The same holds for a variable's declared stance:
+
+```zax
+// refresh returns self marked #, and keep takes a MyValue by value
+value : MyValue move
+
+// each line below is a separate alternative
+(value as copy).refresh()               // error: value was declared move
+keep((value as loan).refresh())         // error: the result is value written as loan,
+                                        // and a loan cannot be copied
+keep((value as move).refresh())         // fine
+keep((value as last).refresh() as move) // fine: the later stance replaces the earlier one,
+                                        // so value ends moved-from, not finished
+```
+
+As with `source as move as copy`, the stance written last counts, so the
+`as move` above replaces the `as last`, and `value` is not finished. When
+`as last` is the stance that counts, it finishes the variable once the whole
+expression is done, whichever calls ran. If nothing receives the chain's
+result, the variable is still finished, and its destructor runs at the end of
+its scope as usual.
+
+The generated `=` also returns `self`, so a chain of assignments behaves
+exactly like writing the destination again:
+
+```zax
+first = second = third                 // like second = third, then first = second
+restricted : MyType move
+// each line below is a separate alternative
+first = restricted = third             // error: like first = restricted, which copies restricted
+first = (restricted = third) as move   // fine
+(first = second).describe()            // fine: describe's receiver has no stance, so it only lends first
+```
+
+How to declare a `self` result, and when its result may be discarded, are
+explained in
+[function invocation](function-invocation.md#receiver-origin-self-results).
+
+## Temporaries
+
+A value with no name cannot be used again after the expression that uses it,
+so it is treated as written with the strongest stance its own stance allows.
+That covers a value built directly in an expression, such as `(: Source)`,
+and a function's result that the caller doesn't name:
+
+| The temporary's stance | Treated as written |
+| --- | --- |
+| `copy` (or none), `move`, `last` | `as last` |
+| `deep` | `as deep` |
+| `loan` | nothing can be built from it; it can only be lent, or received as the same value |
+
+```zax
+makePayload final : (result : MyPayload)() = {
+}
+
+existing : MyPayload
+existing = makePayload()          // the result is written as last, so the move or last
+                                  // assignment can run instead of a copy
+
+consume final : ()(input : MyPayload loan &) = {
+}
+
+consume final : ()(input : MyPayload last &) = {
+}
+
+consume(makePayload())            // written as last: the last & version is chosen
+
+convert : MyOtherType = makePayload()   // a converting constructor may take the payload's resources
+
+```
+
+"No stance means `copy`" is about variables you can use again. A temporary has
+no name, so nobody can use it again and nothing is hidden from the reader. A
+caller can still write a stance on the call: `makePayload() as copy` is fine
+for a `copy` result, and an error for a `move` result, which forbids copies.
+
+A temporary's own stance is always declared somewhere, or is the unmarked
+`copy`. A function or operator result takes its declaration. An expression
+such as `(: MyValue)` takes its own. A temporary made by an implicit
+conversion to bind a reference is a value the call expression owns, so it is
+`copy`.
+
+A temporary used as a receiver picks its version the same way:
+
+```zax
+MyBuffer :: type {
+  bytes : Byte[0..]
+
+  contents final : (result : Byte[0..])() copy = {
+    return _.bytes as copy       // the buffer keeps its bytes
+  }
+
+  contents final : (result : Byte[0..])() last = {
+    return _.bytes as last       // the buffer is ending, so its bytes are moved out
+  }
+}
+
+makeBuffer final : (result : MyBuffer)() = {
+}
+
+fromTemporary := makeBuffer().contents()   // the temporary buffer is written as last:
+                                           // the last version moves the bytes out
+buffer : MyBuffer
+fromNamed := buffer.contents()             // no stance on a copy variable: the copy version
+buffer.append(moreBytes)                   // fine: buffer still has its bytes
+```
+
+## Pointers
+
+A pointer involves two values: the pointer, and the value it points to. Each
+has its own stance, in its own position:
+
+```zax
+view : MyValue loan * copy      // nothing may be built from the value;
+                                // the pointer itself may be copied
+```
+
+The rules above apply to both. Whether a pointer is an owner or a borrower of
+the value it points to depends on its kind:
+
+- a `unique` pointer, a `strong` pointer, and a raw pointer declared `move` or
+  `last` are owners of the value they point to;
+- a raw `copy` or `loan` pointer holds only an address, so it is a borrower,
+  and a `weak` pointer becomes an owner only by acquiring a `strong` one.
+
+So the owner rules apply through owning pointers, and the borrower rules
+apply through raw `copy` pointers:
+
+```zax
+func1 final : ()(value : MyValue copy * unique) = {
+  callByValueMove(value. as move)    // fine: an owner
+}
+
+borrowOnly final : ()(value : MyValue copy * copy) = {
+  keep(value.)                       // fine: copy was given
+  keep(value. as last)               // error: a raw copy pointer is a borrower
+}
+
+install final : ()(device : MyDevice loan * unique) = {
+  registry.adopt(device as move)     // fine: ownership of the pointer moves
+  relocate(device. as move)          // error: the device is pinned
 }
 ```
 
-The caller can restate one use:
+A pinned value owned by a movable pointer stays at the same address while the
+pointer is handed around.
 
-```zax
-consume(makePayload() as last)
-```
-
-Or the producer can explicitly preserve `copy`:
-
-```zax
-makePayload final : (
-  result : Payload copy
-)() = {
-}
-```
-
-No intent error is needed when the stance is explicit, no `move`/`last`
-consumer is available, `last` would accept the same `copy` contract with the
-same source outcome, or the result is discarded.
-
-Each slot of a multiple-result producer is considered independently.
-
-Reference results are excluded. A reference result owns only an access path, so
-destruction of its result slot does not prove the referent is terminal. Pointer
-ownership follows the selected pointer or declaration contract; transfer of an
-ordinary pointer value does not automatically make its pointee terminal. A
-scheduled raw result declared with `last` is an explicit exception because its
-result declaration owns disposition responsibility. See
+Allocation, how ownership passes between pointer kinds, the one rule that
+applies only to raw pointers, borrowing through `p.`, and why a `unique`
+pointer allows no raw borrowers are explained in
 [Zax pointers, allocation, and arenas](pointers-and-arenas.md).
-
-## Terminal opportunity must be explicit
-
-Zax does not silently change an implicit `copy` or explicit `move` into `last` merely
-because analysis proves that the source is near its final use. Selecting another
-last-aware body is language behavior, not optimization.
-
-When a proven terminal opportunity could materially change the accepted
-consumer, implicit source is an intent error:
-
-```zax
-forward(resource)
-// error: state copy, move, last, or deep intent explicitly
-```
-
-The programmer chooses:
-
-```zax
-forward(resource as last)
-forward(resource as move)
-forward(resource as copy)
-forward(resource as deep)
-```
-
-or deliberately retains implicit behavior:
-
-```zax
-intent<implicit-stance-at-terminal-use>{
-  forward(resource)
-}
-```
-
-No error is needed when `last` would accept the same contract and produce the
-same source post-state. For example, a copy-only observer has no terminal-aware
-alternative:
-
-```zax
-inspect final : ()(
-  value : Record readonly & copy
-) = {
-}
-
-inspect(record)
-// No `move` or `last` consumer exists, so decoration would change nothing.
-```
-
-An explicit declaration stance is not upgraded:
-
-```zax
-resource : Resource move
-forward(resource) // remains a move offer
-```
-
-Improved analysis may discover more intent errors, but it must not silently
-select a different user body. Destruction does not count as ordinary later use.
 
 ## Callable values and captures
 
-Capture construction and later callable transfer are different consumers:
+Capturing a variable in a lambda builds the capture from it, so a capture is a
+transfer. Moving or copying the lambda later is a separate transfer:
 
 ```zax
 callback := [[ source as last: captured ]] ()() bound strong {
@@ -1217,138 +2632,250 @@ callback := [[ source as last: captured ]] ()() bound strong {
 }
 ```
 
-`source as last` controls construction of `captured`. That capture expression
-runs once. Later transfer of `callback` never reevaluates or reconstructs it:
+`source as last` decides how `captured` is built, and that happens once, when
+the lambda is created. Capturing a variable declared with a stance requires
+writing a stance its owner may write, like any other transfer. `bound strong`
+is separate from the captures: it says how the lambda holds the object its
+function is called on, here as another strong owner.
 
-- `copy` copies the callable's receiver/lifetime relationship;
-- a borrowed copy remains a borrow of the same receiver;
-- a strong copy participates in the same receiver lifetime;
-- a weak copy adds another observation;
-- unique ownership cannot be copied;
-- `move` and `last` transfer the applicable relationship and leave the source
-  callable initialized but unavailable without releasing the moved
-  relationship; and
-- callable `deep` is undefined.
+A loan cannot be captured as a copy, because nothing may be built from a loan.
+If the lambda captures it by reference instead, the lambda holds a loan too. A
+reference capture is a reference bound to one visible variable, so with no
+stance written it takes its stance from that variable, as
+[references you declare](#references-you-declare) describes: `copy` from a
+`copy` variable, and `loan` from a variable declared `move` or `last`.
 
-An accepted `move` or `last` inside a lambda body changes the captured value's
-state. The callable remains live, so repeated invocation is valid only when
-later operations accept the capture's moved-from or terminal state. Static
-analysis diagnoses invalid repeated use. Complete behavior is defined by
+```zax
+view : Document readonly loan & = source
+copied := [[ view ]] ()() {               // error: copying the document would build from a loan
+  showDocument(view)
+}
+borrowed := [[ view: kept : & ]] ()() {   // fine: a reference capture of a loan is a loan
+  showDocument(kept)
+}
+```
+
+To let a lambda move the contents out of a `move` variable, write the stance
+on the source and on the capture, as for any reference:
+
+```zax
+buffer : Buffer move
+drainer := [[ buffer as move: mover : move & ]] ()() {
+  consume(mover as move)
+}
+// while drainer exists, code using buffer must treat it as possibly moved-from
+```
+
+A captured `move &` may empty `buffer` during any later call of the lambda, so
+from the capture onward, and for as long as `drainer` exists, code that uses
+`buffer` must treat it as possibly moved-from. A capture written `as last`
+with `last &` finishes `buffer` when it is captured.
+Capture spelling belongs to
+[Zax lambdas and callable composition](lambdas-and-callable-composition.md#explicit-reference-capture-borrows).
+
+Copying or moving `callback` later never re-runs its captures:
+
+- copying a lambda that only borrows the object it is bound to gives another
+  lambda borrowing the same object;
+- copying a lambda declared `bound strong` makes the copy another strong owner
+  of the same object;
+- copying a lambda declared `bound weak` gives another weak reference to it;
+- a lambda declared `bound unique` cannot be copied;
+- `move` and `last` hand the binding over to the new lambda, and the old
+  lambda can no longer be called; and
+- a lambda has no `deep` copy.
+
+If the lambda's body moves or takes a captured value, that captured value
+stays moved-from or finished for later calls. Calling the lambda again is
+valid only if its body can cope with that, and the compiler reports calls it
+can prove are invalid. Lambdas are explained in full in
 [Zax lambdas and callable composition](lambdas-and-callable-composition.md#callable-transfer-reset-and-recursion).
 
 ## Optional values
 
-Optional values have type-specific phrase adapters in addition to generic source
-restatement:
+An optional has two stances. The stance before `?` belongs to the contained
+value; the stance after `?` belongs to the optional itself. Copying or moving
+the whole optional also copies or moves the contained value, so the
+optional's own stance may name only stances the contained value also allows:
+
+| Contained value's stance | Allowed stances for the optional itself |
+| --- | --- |
+| `copy` | any |
+| `move` | `loan`, `move`, `last` |
+| `last` | `loan`, `last` |
+| `deep` | `loan`, `deep` |
+| `loan` | `loan` only |
 
 ```zax
-source as last // generic `last` stance on the optional value
-last source    // optional adapter with scheduled boxed cleanup
+slot : MyPayload move? loan      // a pinned slot whose contents may be moved out
+
+keep(last slot)                  // fine: takes the contained value; slot becomes empty
+other := slot as move            // error: the slot itself is pinned
+slot .= makePayload()            // fine: builds a new contained value in place
+
+broken : MyPayload loan? move    // error: moving the optional would move a pinned value
 ```
 
-When a consumer accepts `last source`, the optional:
+When the optional's own stance is left out, it is the contained value's
+stance: `MyPayload move?` is a `move` optional.
 
-- offers `last` to a present payload;
-- immediately enters terminal source state for analysis;
-- keeps required wrapper and payload state live through the complete consumer;
-- removes any remaining boxed value when that consumer completes; and
-- remains as an absent wrapper.
-
-The `move source` adapter forwards `move` inward without scheduling absence.
-
-The complete wrapper, nested-state, cleanup, and optional swap behavior is
-defined by [Zax optional values](optional-values.md).
-
-## Variants and unions
-
-A whole variant preserves absence or its active name while forwarding the
-accepted stance to the payload:
-
-- `copy` leaves the source unchanged;
-- `deep` requires the exact payload-independent-copy contract;
-- `move` leaves the source present with a moved-from payload; and
-- `last` leaves the source present with a terminal but destruction-valid
-  payload.
-
-`last` does not silently reset the wrapper. Reset, `.=` selection, complete
-wrapper replacement, or ordinary destruction later ends the source payload.
-Complete behavior belongs to
-[Zax variants](variants.md#copy-deep-move-and-last).
-
-A case binding is reference-shaped projection rather than a copy. It preserves
-the stance offered through the retained variant selector, and binding alone
-transfers nothing:
+An optional also accepts two forms written before it, `last source` and
+`move source`. Each writes a stance on the contained value, so the contained
+value's stance must allow it:
 
 ```zax
-choice : MyChoice move
+source as last // the ordinary last stance on the optional value
+last source    // last on the contained value, then source becomes empty
+move source    // move on the contained value; source keeps it, moved-from
 
-switch choice {
-  case owner
-    consume(owner) // offers the projected move stance
+frozen : MyPayload loan?
+keep(move frozen)              // error: nothing may be built from a pinned contained value
+```
+
+When `last source` is used:
+
+- the contained value, if there is one, is passed on with `last`;
+- during that call, `source` counts as finished: the rest of the expression
+  cannot use it;
+- `source` and its contained value stay valid until the call ends;
+- when the call ends, whatever is left of the contained value is destroyed,
+  and `source` becomes an empty optional.
+
+`move source` passes the contained value on with `move` and does not empty
+`source`.
+
+A function given a writable reference to someone else's optional may use
+both forms: `move cache` leaves the contained value usable, and `last cache`
+empties the optional, so nothing finished is left in it. Writing `last` on
+the contained value directly, as `cache. as last`, is an error through a
+reference, because it would leave a finished value inside the caller's
+optional; this is the same rule as for
+[array elements reached through a borrowed array](#members).
+
+```zax
+refill final : ()(cache : MyPayload? mutable writable loan &) = {
+  keep(move cache)          // fine: the contained value stays usable
+  keep(last cache)          // fine: the contained value leaves, and cache becomes empty
+  if ?cache {
+    keep(cache. as last)    // error: would leave a finished value in the caller's optional
+  }
 }
 ```
 
-The selected consumer determines source state normally.
+Optional values are explained in full in [Zax optional values](optional-values.md).
 
-An unmanaged union owns no transferable payload resources. Whole-union `copy`
-copies every backing bit. `move` and `last` use their normal fallback to that
-copy and leave the source unchanged. `deep` remains unavailable because an
-unsafe union may contain passive raw pointers or similar representations whose
-copied bits do not establish independent resources. See
+## Variants and unions
+
+A stance written on a whole variant applies to its current payload. The
+variant keeps the same alternative selected, or stays empty if it was empty:
+
+- `copy` leaves the original unchanged;
+- `move` leaves the original with the same alternative and a moved-from
+  payload;
+- `last` leaves the original with the same alternative and a finished payload
+  that can still be destroyed; and
+- `deep` needs the payload to have a `deep` operation.
+
+`last` does not empty the variant by itself. The payload ends later, when the
+variant is reset, assigned another alternative, replaced, or destroyed.
+Variants are explained in full in
+[Zax variants](variants.md#copy-deep-move-and-last).
+
+A `case` name refers to the payload where it is, and creating it transfers
+nothing. Using it is exactly like writing `choice.owner`, as
+[bindings the language creates](#bindings-the-language-creates) shows.
+
+A union owns no resources that could be moved out of it. Copying a union
+copies all of its bits. `move` and `last` fall back to that copy, so the
+union's bits are unchanged; after `as last` the variable still counts as
+finished, as after any `as last`. A union has no `deep` copy, because it may hold raw
+pointers or similar data, and copying their bits does not make an independent
+value. See
 [Zax unions](unions.md#whole-union-operations).
 
 ## Arrays and slices
 
-Copying an owning array creates another array with its own element places and
-backing storage. Each element performs its ordinary `copy`. `deep` does the
-same at the array level but requires every element to support its exact
-independent-copy contract; it never falls back to ordinary copy.
-
-An array using inline storage cannot hand its enclosing bytes to another value,
-so `move` and `last` transfer its elements one by one. A provider-backed array,
-including a fixed-length one, may hand over its strong provider participation
-and unique backing handle when the destination accepts them.
-
-`move` must leave the source as a valid live moved-from array. `last` can leave
-less behind because the source only needs to remain safe for its final
-destruction.
-
-Copying or moving a slice changes only its window description. It never
-implicitly copies or moves the array elements viewed through that slice. A
-storage-assisted consuming range transfer must be rooted in the owning array;
-`slice as last` cannot transfer a handle the slice does not own.
-
-Array joining accepts ordinary stance restatement:
+An array has a stance for each element, written before `[`, and a stance for
+itself, written after `]`. Elements behave like members: each follows its own
+stance, and the array's owner may write stances on them. The array's stance
+covers only transfers of the whole array, and the element stance limits it by
+the same table as an optional's:
 
 ```zax
-combined := left <+> right
-reused := left as last <+> right
+messages : MyMessage move[4] move    // each element: move; the array: move
+consume(messages[0] as move)         // fine: the owner may move an element out
+other := messages as move            // fine: moves the array, and each element with it
 ```
 
-With no explicit destination provider, `copy` or `deep` may retain the same
-shared provider while requesting another unique region. `move` or `last` may
-transfer the existing unique handle under their source-state rules.
+An element type with a `transfer move` list makes every element move-only
+wherever the array is stored, whatever stance is written.
 
-The selected array operation decides whether provider/backing storage can be
-reused, which elements must be copied or transferred, and which result size is
-produced. Complete behavior is explained by
+Copying an array creates another array with its own storage and copies each
+element. `deep` does the same, but every element must have a `deep` operation;
+it never falls back to `copy`. `move` moves every element out and leaves the
+source at its declared minimum length, with the elements it keeps moved-from;
+a fixed array, and an immutable one, keep all of them. An array whose storage comes from a storage
+provider and whose minimum length is zero may instead hand its whole block
+over on `move`, without moving any element. After `last`, the source only
+needs to be safe to destroy, so a provider-backed array may always hand its
+block over.
+
+A slice has no stance of its own. Each element it shows is reached as if
+through a `<stance> &` reference, and the stance written before `[]` is what
+the slice was given for each element. A slice parameter's declaration must
+include it, and `as` written on a slice applies to its elements:
+
+```zax
+drainSome final : ()(values : MyMessage mutable writable move[]) = {
+  consume(values[0] as move)         // fine: the slice was given move for each element
+  consume(values[0] as last)         // error: a slice given move may pass on only move
+}
+```
+
+Writing `last` on elements that stay in their array leaves the array
+partially finished: it no longer works as a whole, and only elements the
+compiler can prove unfinished may still be used. `take` instead removes
+elements from the array, or from a slice, and hands them on. Both are
+explained, with element stances, slices, storage, and what `move` leaves, in
+[Zax arrays and slices](arrays-and-slices.md#stances-on-elements-and-slices).
+
+You can write stances on the arrays you join. Each operand follows the usual
+rules:
+
+```zax
+left : MyMessage[0..] move
+right : MyMessage[0..]
+
+joined1 := left <+> right            // error: no stance means copy, and left is move
+joined2 := left as move <+> right    // fine
+joined3 := left as last <+> right    // fine: the result may reuse left's storage
+```
+
+A `move` or `last` join may take over `left`'s whole storage block, leaving
+`left` as `move` or `last` normally does. Otherwise the result gets new
+storage from the destination's storage clause, or from the `___` context's
+default, never implicitly from `left`'s provider.
+
+The join operation decides whether storage can be reused, which elements are
+copied or moved, and how large the result is. Arrays are explained in full in
 [Zax arrays and slices](arrays-and-slices.md#copy-deep-move-and-last).
 
-## Qualifier promises remain exact
+## Stances and qualifiers
 
-Transfer stance is not a fourth per-layer qualifier axis. Consumer declarations
-still preserve three independent qualifier promises:
+A stance is written in a qualifier's position, but it is not a qualifier.
+Qualifiers make three separate promises, and stances do not change them:
 
 | Axis | Meaning |
 | --- | --- |
 | `mutable` / `immutable` | `immutable` promises that the current value's contents do not change through ordinary safe behavior; `mutable` makes no such promise |
-| `final` / `varying` | `final` promises that the place continues to hold the same value lifetime; `varying` permits another lifetime in that place |
+| `final` / `varying` | `final` promises that the place is never given a new value; `varying` allows a new value to replace the old one |
 | `writable` / `readonly` | `readonly` promises that this access path performs no change; `writable` may perform an otherwise permitted change |
 
-For example:
+For example, this parameter:
 
 ```zax
-source : Buffer mutable readonly final & move
+drainBuffer final : ()(source : Buffer mutable readonly final move &) = {
+}
 ```
 
 describes:
@@ -1356,148 +2883,241 @@ describes:
 - a mutable current `Buffer` value;
 - readonly access through this path;
 - a final referenced place; and
-- an offered `move` stance.
+- permission for `drainBuffer` to move from the caller's `Buffer`, so a call
+  must write `as move`.
 
-`readonly` does not erase mutable/immutable or final/varying. Every ordinary
-prototype resolves one complete concrete shape:
+Because the access is `readonly`, `drainBuffer` can move from the `Buffer`
+only in a way that does not change it, for example when the resource it takes
+lives outside the value.
+
+`readonly` does not cancel the other two promises. Each function declaration
+describes one exact combination of qualifiers:
 
 ```zax
 consume final : ()(
-  source : Buffer mutable readonly final & copy
+  source : Buffer mutable readonly final copy &
 ) = {
 }
 
 consume final : ()(
-  source : Buffer mutable readonly varying & copy
+  source : Buffer mutable readonly varying copy &
 ) = {
 }
 ```
 
-These are distinct declarations. Ordinary omission applies defaults; it does
-not make a function implicitly generic or branch its body according to the
-caller.
+These are two different functions. Leaving a qualifier out fills in its
+default; it does not make one function work for every combination.
 
-Future explicit qualifier generics may let one source declaration produce
-demanded exact specializations. That future mechanism does not erase concrete
-prototype identity.
+A future feature may let one declaration generate the exact combinations a
+program needs, but each generated version will still be its own function.
 
-Complete qualifier behavior is defined by [Zax qualifiers](qualifiers.md).
+Qualifiers are explained in full in [Zax qualifiers](qualifiers.md).
 
 ## Generated operations
 
-Generated `copy` is the conservative baseline:
+The compiler generates only `copy` automatically:
 
-- the compiler exposes exact qualifier-complete `copy` variants for supported self
-  shapes;
-- a matching body, `default`, `existing`, bodyless declaration, or `forbidden`
-  applies only to the exact generated shape;
-- `deep`, `move`, and `last` are not generally generated;
-- `move` and `last` use their ordinary fallback to `copy` when no stronger variant
-  exists;
-- `deep` remains unavailable without an exact `deep` contract.
+- it generates one `copy` operation for each combination of qualifiers the
+  type supports, with no receiver stance;
+- declaring one of those exact operations yourself, whether with a body or
+  with `= default`, `= existing`, or `= forbidden`, replaces only that one
+  generated operation;
+- if a type's `transfer` list leaves out `copy`, nothing is generated, so a
+  `transfer move` type has no copy;
+- if a member cannot be copied, the generated copy does not exist, and that is
+  an error only where something tries to copy;
+- `move` and `last` fall back to `copy` when the type has no `move` or `last`;
+  and
+- without a `deep` operation, `as deep` is an error.
 
-An incorrect attempted replacement may coexist with generated behavior and
-create a use-site ambiguity. Diagnostics should show the exact generated shape
-that did not match.
-
-Generated signatures, assignment association, reconstructive replacement, and
-destruction are defined by
-[Zax construction, replacement, and destruction](construction-and-destruction.md).
-
-## Aliasing and resource disposition
-
-Same-object source is not categorically invalid:
+`move`, `last`, and `deep` are never generated automatically, because what a
+value should leave behind can depend on what it means, not only on how it is
+stored. A type asks for the member-by-member version with `= default`:
 
 ```zax
-value = value         // ordinary in-lifetime assignment
-value .= value        // complete reconstructive replacement
+MyFolder :: type transfer move {
+  file : MyOwnedFile
+  name : String
+
+  +++ final : ()(source : MyFolder mutable writable move &) = default
+  // file moves with MyOwnedFile's move; name moves with String's move
+}
+```
+
+Without that declaration, a structure holding a move-only member cannot be
+transferred: its generated copy is unavailable and no `move` exists.
+
+A constructor may also declare a receiver stance, so that a type can build a
+value differently, or refuse to build it, depending on the stance the new
+value is declared with. A constructor declared with a receiver stance other
+than `loan` never replaces a generated one; it competes with it as a more
+specific candidate. Writing `loan` is the same as writing no receiver stance,
+so a constructor with an explicit `loan` receiver stance is exactly a
+generated shape and replaces it.
+
+If you write an operation meant to replace a generated one but get its
+signature slightly wrong, both exist, and a call may become ambiguous. The
+error message should show the exact generated signature you missed.
+
+Generated operations, constructor receiver stances, `= default`, assignment,
+replacement, and destruction are explained in
+[construction, replacement, and destruction](construction-and-destruction.md#opting-in-to-default-move-last-and-deep).
+
+## Assigning a value from itself
+
+Using a value as the source of its own assignment is not automatically an
+error:
+
+```zax
+value = value         // ordinary assignment
+value .= value        // replace value with a new value built from itself
 value .= value as move
 value .= value as last
 ```
 
-The selected operation owns its same-object behavior. A numeric operation may be
-harmless while a resource operation may have conflicting destination and source
-postconditions.
+Whether this works is up to the operation. For a number it is harmless. For a
+type that owns resources, the operation may need the source and the
+destination to end up in different states, which is impossible when they are
+the same variable.
 
-Interior aliases create additional pressure:
+Using a member of the destination as the source is harder still:
 
 ```zax
 owner .= owner.payload as move
 ```
 
-A replacement cannot end `owner.payload` and then continue using a reference to
-that ended lifetime. A custom replacement may transfer the member before
-dispositioning the remaining old state.
+The replacement ends the old `owner`, including `owner.payload`, so it cannot
+keep reading `owner.payload` afterward. A hand-written replacement can take the
+member first and release the rest of the old value after.
 
-The compiler diagnoses conflicts it can prove. Reference-origin and successor
-boundaries are defined by
-[lifetimes and references](lifetimes-and-references.md); the reusable proof and
-unsafe model is defined by [safety and analysis](safety-and-analysis.md).
+The compiler reports the conflicts it can prove. The rules about where a
+reference comes from and when it stops being valid are in
+[lifetimes and references](lifetimes-and-references.md), and what the compiler
+can prove, and what `unsafe` allows, is in
+[safety and analysis](safety-and-analysis.md).
 
-Every successful transfer or replacement must disposition each source resource,
-old destination resource, member lifetime, result slot, and temporary exactly
-once.
+A successful transfer or replacement releases every resource exactly once:
+each resource of the source, of the old destination, and of any temporary
+ends up owned by exactly one value or is released exactly once.
 
 ## Costs
 
-No stance promises constant time, zero allocation, or resource theft.
+No stance guarantees that an operation is fast, allocates nothing, or actually
+takes resources instead of copying them.
 
-Important visible costs include:
+The costs to keep in mind:
 
-- ordinary `copy` may share, retain, allocate, or invoke user code;
-- `deep` may traverse and allocate recursively;
-- a by-value parameter may construct a complete value before the body performs
-  more transfer work;
-- reference `move`/`last` may change caller-owned state directly;
-- `move` and `last` fallback may pay ordinary `copy` cost;
-- generated structural `copy` performs member operations;
-- assignment or replacement dispositions the old destination;
-- optional `last` performs cleanup at consumer completion;
-- capture may allocate or enlarge callable state;
-- and lifetime, alias, generic-specialization, and terminal-use analysis add
-  compile-time cost.
+- `loan` builds nothing, but a mutable loan may still change the caller's
+  value;
+- `copy` may share storage, allocate, or run code the type's author wrote;
+- `deep` may walk the whole value and allocate at every level;
+- a by-value parameter always builds a complete value, with whichever
+  constructor the caller's stance chooses;
+- a `move` or `last` reference parameter may change the caller's variable
+  directly;
+- when `move` or `last` falls back to `copy`, you pay for a copy, including
+  for a reserved stance whose operation is not written yet;
+- generated `copy` and `= default` operations run the same operation on every
+  member;
+- assignment and replacement release the old value, usually before building
+  the new one;
+- `last source` on an optional destroys the remaining contained value when the
+  call ends;
+- capturing values may allocate or make the lambda larger; and
+- checking lifetimes, aliases, generic instantiations, and last uses takes
+  compile time.
 
-The type's operation family and documentation own its concrete cost model.
+Stances themselves cost nothing at run time: they are checked by the compiler
+and leave no trace in the program.
+
+Each type documents what its own operations cost.
 
 ## Diagnostics
 
-Diagnostics should identify the deciding contract, including:
+Error messages should name the rule and the declaration that caused them. They
+cover:
 
-- unavailable `deep` behavior with no fallback;
-- accepted `move`/`last` fallback and resulting source state;
-- value/reference ambiguity;
-- the exact mutability, place, access, or stance mismatch;
-- terminal opportunity requiring explicit intent;
-- terminal-source reuse;
-- a source or result consumed more than once;
-- exceptional handler or forwarding mapping whose source stance cannot satisfy
-  its destination;
-- an exact generated declaration that failed to match;
-- a member path blocking generated transfer;
-- unsupported same-object behavior;
-- a possible interior alias whose lifetime would end;
-- invalid intent or unsafe acknowledgement;
-- incomplete result, member, or replacement state;
-- and zero or multiple resource disposition.
+- an unstated stance where the use needs `move` or `last`: a type without
+  `copy`, a by-value parameter whose `via` requires more, or a reference
+  parameter that requires a stance the call didn't write;
+- a last use where `as last` would call another function or run another
+  operation, counting stances the type's `transfer` list includes as written,
+  including for each item of an expanded pack and at the end of a chain of
+  `self` results;
+- a last use inside a generic body, naming the generic body as the place to
+  fix and the instantiating call;
+- a stance written that the value's holder may not write: an owner writing a
+  stance its declaration doesn't allow, or a borrower writing a stance it
+  wasn't given, saying which;
+- a reference bound with a stance its source doesn't allow;
+- a reference, raw-pointer, or slice parameter, reference or slice result,
+  member, type alias, or optional reference with no stance written;
+- an array or optional stance that its element or contained-value stance
+  does not allow, and a reference parameter whose inner stance the caller's
+  value does not allow;
+- `last` written on an element reached through a borrowed array, or on an
+  optional's contained value reached through a reference;
+- a declared stance the type's `transfer` list can never satisfy;
+- `via` on a reference, `via loan`, or `loan` written into a by-value
+  parameter at a call;
+- `_`, or a reference made from it, passed on with `move` or `last` without
+  `intent<receiver-transfer>`;
+- an unstated call that both a `loan` and a by-value function fit;
+- unavailable `deep` behavior with no fallback, and a value declared `deep`
+  used with no stance;
+- use of a finished source without `intent<terminal-source-reuse>`;
+- a call that is ambiguous between candidates, and any mismatch in qualifiers
+  or stance, saying exactly which one;
+- a variable or result used again after it was finished or passed on;
+- a `loan` result received by a variable that isn't `loan`;
+- a failure value whose stance does not let it be passed to its handler or
+  returned outward;
+- a declaration meant to replace a generated one whose signature does not
+  match, or a member that stops an operation being generated;
+- assigning a value from itself where the operation does not allow it, or
+  from one of its own members whose lifetime would end;
+- an intent or unsafe acknowledgement that does not apply;
+- a function, constructor, or replacement that can finish without every
+  result or member being built;
+- and a resource that would be released twice, or never.
 
-For a nested generated failure, the diagnostic should show the requested outer
-contract, resolved qualifier path, and first missing, ambiguous, or unavailable
-member operation.
+When a generated operation fails because of a member, the message should show
+the operation that was requested, which member blocked it, and why:
+
+```text
+error: MyBox has no copy: generated copy needs MyBox.file, and MyOwnedFile
+       has no copy (transfer move)
+```
 
 ## Source stability
 
-- Explicit declaration and use-site stances are never silently upgraded.
-- Improved terminal analysis reports intent errors rather than selecting another
-  user body.
-- Adding a stance variant may create a loud ambiguity but never wins by
-  declaration, import, source, or discovery order.
-- Exceptional handling and forwarding never gain a stronger stance merely
-  because the source result is temporary or the outcome exits a function.
-- Generated availability is exact-shape and demand-driven.
-- Formatters and source-preserving tools retain every stance and intent
-  acknowledgement.
-- Optimization and implementation deduplication preserve selected contracts,
-  source effects, callbacks, result shape, and destruction order.
+- A use with no stance written is a `copy` where the value allows a copy, and
+  otherwise a loan. The compiler never adds `move` or `last` to a variable:
+  only temporaries, which nothing can use again, are treated as written with
+  the strongest stance their own stance allows. A variable's declared stance
+  is never applied to a use on your behalf.
+- If a later compiler recognizes more last uses, it reports more errors; it
+  never starts calling different functions.
+- `as last` leaves the variable finished for every type, so your code stays
+  correct if a type later adds a real `last` operation.
+- A type's `transfer` list reserves stances: code that relies on a reserved
+  `move` or `last` keeps compiling once the operation is written. Adding `move`
+  to a type without a `transfer` list can make existing code that uses the
+  type stop compiling until stances are written at its last uses.
+- Reference and borrowing raw-pointer parameters, reference results, and
+  members must write their stance. A later version may give them a default
+  without changing what any existing program means.
+- Adding another version of a function may make a call ambiguous, and the
+  compiler reports that. The new version never wins because of where it was
+  declared or imported. Adding a `copy` version to a type can change which
+  version an existing call with no stance uses, but a `copy` version cannot
+  change the caller's value.
+- Generated operations exist only for the exact signatures they cover, and only
+  when something uses them.
+- Formatters and other tools keep every stance and intent acknowledgement, and
+  write lists of stances in the standard order.
+- Optimizations never change which operations run, what they do to the source,
+  which callbacks run, the shape of results, or the order of destruction.
 
 ## Boundaries and maturity
 
@@ -1506,14 +3126,17 @@ compatibility contract, conformance specification, or compiler mapping.
 
 Focused future work remains for:
 
-- detailed cross-axis callable preference and generic-specialization comparison;
+- how generic specializations are compared;
 - qualifier-generic syntax and constraints;
-- detailed pointer provenance and casting beyond the current ownership model;
-- moved-from and terminal operation eligibility;
+- stances on each element of an array, slice parameters, and optional
+  references;
+- detailed pointer provenance beyond the current ownership model;
+- which last uses analysis proves across loops and other control flow beyond
+  straight-line code and branches;
 - async suspension and cancellation;
 - cross-thread value preparation and whether it is a stance, result capability,
   or separate contract;
-- mutable/immutable representation-indexed families;
+- types whose mutable and immutable forms have different layouts;
 - formal diagnostics and analysis contracts;
 - complete general swap mechanics; and
 - formal grammar, reflection, ABI, and implementation.

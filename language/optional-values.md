@@ -56,7 +56,7 @@ reset present // no-op: the same live wrapper is already absent
 ### Move and last source adapters
 
 `last value` and `move value` are pre-unary optional phrase operators. They
-first change the stance offered to a consumer; they do not transfer a payload by
+only say what the receiving code may do; they do not move a contained value by
 themselves:
 
 ```zax
@@ -73,29 +73,26 @@ moved : MyValue? = move anotherSource
 Both forms preserve the complete optional type:
 
 ```zax
-last source        // MyValue? offered under `last`, plus scheduled cleanup
-move anotherSource // MyValue? offered under `move`
+last source        // passed on with last; source is emptied afterward
+move anotherSource // passed on with move
 ```
 
-They do not produce `source.` or expose a bare `MyValue`. A consumer receives an
-optional source, may observe absence, and must prove presence before postfix
-access. An absent wrapper performs no boxed transfer.
+They do not produce `source.` or expose a bare `MyValue`. The function that
+receives them gets an optional, may find it empty, and must check that it holds
+a value before using `.` on it. An empty optional passes nothing on.
 
-Ordinary `copy` leaves `source` unchanged. When a consumer accepts
-`last source`, `source` immediately enters terminal state for analysis. Its boxed
-state remains available to that consumer until the complete call or lifecycle
-operation finishes. The adapter then removes any remaining boxed value and
-leaves `source` absent.
+Ordinary `copy` leaves `source` unchanged. With `last source`, `source` is
+finished from that point for the rest of the expression, but its contained
+value stays available to the function receiving it until that call, or the
+construction or assignment it is part of, finishes. Then whatever is left of
+the contained value is destroyed, and `source` becomes empty. This happens the
+same way whether the function takes the optional by value or by reference.
 
-When a consumer accepts `move anotherSource`, an absent wrapper stays absent. A
-present wrapper stays present with one live moved-from `MyValue`.
+With `move anotherSource`, an empty optional stays empty, and one that holds a
+value still holds it, moved-from.
 
-Reference- and by-value consumers use the same `last` cleanup boundary: the
-source wrapper becomes absent after the complete singular call, construction,
-assignment, or other consumer finishes.
-
-Later ordinary use during that consumer is a terminal-source reuse error even
-while the represented payload remains physically live:
+Using `source` again inside the same call is an error, even though its
+contained value still exists until the call ends:
 
 ```zax
 observe(
@@ -107,9 +104,46 @@ observe(
 This optional adapter is distinct from generic stance restatement:
 
 ```zax
-source as last // offer `last`; schedule no optional-specific cleanup by itself
-last source    // offer `last` and leave this wrapper absent after completion
+source as last // passed on with last; source is not emptied by this form
+last source    // passed on with last; source is empty after the call
 ```
+
+Both forms pass the contained value on with a stance: `last source` passes it
+on with `last` and then empties `source`, and `move source` passes it on with
+`move`. So the contained value's stance must allow them:
+
+```zax
+frozen : MyValue loan?               // the contained value is pinned
+keep(move frozen)                    // error: nothing may be built from a pinned value
+keep(last frozen)                    // error, for the same reason
+
+slot : MyValue move? loan            // a pinned optional holding a move value
+keep(last slot)                      // fine: pinning the optional does not pin what it holds
+```
+
+A function given a writable reference to someone else's optional may use
+both forms. `move cache` leaves the contained value usable, and `last cache`
+empties the optional, so nothing finished is left behind. Writing `last` on
+the contained value directly would leave a finished value inside the caller's
+optional, so that is an error through a reference:
+
+```zax
+refill final : ()(cache : MyValue? mutable writable loan &) = {
+  keep(move cache)          // fine: the contained value stays usable
+  keep(last cache)          // fine: the contained value leaves, and cache becomes empty
+  if ?cache {
+    keep(cache. as last)    // error: would leave a finished value in the caller's optional
+  }
+}
+
+peek final : ()(cache : MyValue? readonly loan &) = {
+  keep(move cache)          // error: readonly access can't change the contained value
+}
+```
+
+`cache` writes no stance for the contained value, so that value is `copy`, and
+only optionals whose contained value is `copy` may be passed; see
+[stances inside the referred-to type](transfer-stances.md#stances-inside-the-referred-to-type).
 
 The operator catalog records that these optional forms are protected from
 conflicting user declarations. That classification does not change their
@@ -411,10 +445,9 @@ Postfix access does not grant authority to change the owning wrapper's state.
 Allowing the call would permit later wrapper destruction to destroy the same
 boxed lifetime again.
 
-When alias analysis cannot prove a valid reset boundary, future narrow
-`unsafe<...>{...}` assertions may acknowledge an unproved valid case. They
-cannot repair a known use of an ended lifetime or make direct boxed destruction
-legal.
+When alias analysis cannot prove a valid reset boundary, a narrow
+`safe<...>{...}` claim may vouch for an unproved valid case. It cannot repair
+a known use of an ended lifetime or make direct boxed destruction legal.
 
 ## Presence proof and postfix access
 
@@ -452,46 +485,47 @@ if ?optional {
 ```
 
 Reset may follow the proven final use of a non-escaping reference. If analysis
-cannot establish definitive proof for otherwise valid source, a future narrow
-assertion is required:
+cannot establish definitive proof for otherwise valid source, a narrow claim
+is required:
 
 ```zax
 if ?optional {
   oldValue : MyValue & = optional.
   opaqueObserve(oldValue)
 
-  unsafe<replacement-alias>{
-    reset optional // asserts that opaqueObserve retained no alias
+  safe<replacement-alias>{
+    reset optional // you vouch that opaqueObserve retained no alias
   }
 }
 ```
 
-When the uncertain operation is the access itself, the assertion belongs around
+When the uncertain operation is the access itself, the claim belongs around
 that access. Assume `possiblyValidReference` comes from an opaque lifetime source
 whose validity the compiler cannot establish:
 
 ```zax
-unsafe<lifetime-escape>{
+safe<lifetime-escape>{
   use(possiblyValidReference)
 }
 ```
 
-The exact categories remain future analysis-control design. These assertions add
-no required runtime validity check. If the programmer's presence, alias, or
+The current categories are listed by
+[safety and analysis](safety-and-analysis.md#current-categories). These claims
+add no required runtime validity check. If the programmer's presence, alias, or
 lifetime claim is false, behavior is undefined; optional debug instrumentation
 may detect the violation and panic.
 
-The current distinction among proof, unsafe assertion, defined unsafe
-permission, and no valid interpretation is owned by
-[Zax safety and analysis](safety-and-analysis.md).
+The distinction among proof, `safe<...>` claims, `unsafe` operations, and no
+valid interpretation is owned by
+[Zax safety and analysis](safety-and-analysis.md#vouching-for-safety-safe).
 
 A known absence or unconditionally known-ended lifetime remains invalid inside
-an unsafe enclosure. Such an assertion cannot make a value lifetime exist:
+a claim. A claim cannot make a value lifetime exist:
 
 ```zax
 reset optional
 
-unsafe<optional-presence>{
+safe<optional-presence>{
   use(optional.) // error: optional is known absent
 }
 ```
@@ -533,7 +567,7 @@ Panel :: type {
   slot own : Slot
 }
 
-inspectPanel final : ()(panel : Panel readonly &) = {
+inspectPanel final : ()(panel : Panel readonly loan &) = {
   inspect(panel.details) // published path to the optional wrapper
 
   if ?panel.slot.details {
@@ -867,7 +901,7 @@ operation defines the exact nested state.
 Optional qualification reads outward:
 
 ```zax
-T q0 ? q1 * q2
+T q0? q1 * q2
 ```
 
 This is a `q2` pointer to a `q1` optional containing `q0 T`.
@@ -1028,27 +1062,35 @@ available. `S` means proof or selected transfer behavior decides it.
 
 ### Transfer stance reference
 
-Generic stance restatement has no state effect until a consumer accepts it:
+Writing a stance changes nothing by itself. The table says what the original
+optional `value` holds after the function or constructor that receives it has
+run. Every form keeps the optional type. A stance written on the whole optional
+must be one its own stance allows, and the `move value` and `last value` forms
+must be allowed by the contained value's stance; see
+[stances on an optional and its contained value](#stances-on-an-optional-and-its-contained-value).
 
-| Accepted source | Optional-specific source effect |
+| Form | What `value` holds afterward |
 | --- | --- |
-| `value as copy` | Produce the same optional type; wrapper and present payload remain unchanged |
-| `value as deep` | Produce the same optional type; wrapper and source payload remain unchanged; a present payload supplies the exact `deep` contract |
-| `value as move` | Produce the same optional type; accepted whole-optional `move` contract determines source state; no optional cleanup is scheduled by the form |
-| `value as last` | Produce the same optional type; accepted whole-optional `last` contract determines terminal source state; no optional cleanup is scheduled by the form |
-| `move value` | Produce the same optional type; preserve absence/presence; leave a present payload live and moved-from |
-| `last value` | Produce the same optional type; mark terminal when accepted; after complete consumer, leave wrapper absent and payload dispositioned |
+| `value as loan` | What it held, possibly changed in place through a `mutable writable` loan: only a parameter or receiver that borrows it as a loan can receive it |
+| `value as copy` | Exactly what it held: the optional and any contained value are unchanged |
+| `value as move` | A usable optional, in whatever state the optional type's own `move` leaves it; unlike `move value`, this form promises nothing about the contained value |
+| `value as last` | A finished optional that can only be destroyed or replaced; the form does not empty the optional |
+| `value as deep` | Exactly what it held; a contained value must have a `deep` operation |
+| `move value` | The same presence as before; a contained value is still there, moved-from |
+| `last value` | An empty optional once the call that received the contained value ends; what was left of the contained value is destroyed then |
 
-Whether an absent qualified optional satisfies a consumer follows that
-consumer's contract. Same-type transfer can propagate absence; a future
-unwrapping consumer may panic or be unavailable. General fallback and accepted
-source state are defined by [Zax transfer stances](transfer-stances.md).
+Passing an empty optional to a function that takes the same optional type
+simply passes an empty optional. Whether a function that unwraps the optional
+panics on an empty one, or cannot be called with it, is not settled yet.
+General fallback and what the original holds afterward are explained in
+[Zax transfer stances](transfer-stances.md).
 
 ## References, pointers, and other boxed types
 
 A reference has a hidden handle location, auto-follows its referent, cannot be
 rebound, and accepts no qualifiers on the reference layer. It may be stored in an
-optional or pointed to:
+optional or pointed to. The type shapes below leave out stances to show only
+how the layers nest; a real declaration includes them where the rules require:
 
 ```zax
 MyValue readonly & ?          // optional containing a readonly reference
@@ -1063,7 +1105,7 @@ MyValue & & // error
 ```
 
 Pointers, references, and optionals otherwise compose when every adjacent layer
-is eligible:
+is eligible. Again, these are type shapes with their stances left out:
 
 ```zax
 MyValue & * & * &
@@ -1074,11 +1116,24 @@ There is no arbitrary depth limit.
 
 ### Optional references
 
-An optional reference owns only a conditional reference handle:
+An optional reference owns only a conditional reference handle. Its
+declaration must always include a stance before `&`, because the optional can
+later hold a reference to a different value, which might allow different
+things:
 
 ```zax
-view : MyValue readonly & ?
+view : MyValue readonly loan & ?           // absent now; any later reference is a loan
+view .= [{ firstValue }]                   // refers to firstValue
+view .= [{ secondValue }]                  // a new reference, to another value, same stance
+
+guess : MyValue & ? = firstValue           // error: write the stance before &
 ```
+
+A reference *to* an optional is different. Given a nested optional
+`nested : MyValue? ?`, the declaration `inner : MyValue? & = nested.` from
+[each operation acts on one layer](#each-operation-acts-on-one-layer) binds
+`inner` to the one inner optional that `nested.` reaches, so like any
+reference bound to one visible value it takes its stance from that optional.
 
 Reset ends the stored reference lifetime, not the referred-to `MyValue`.
 Lifetime analysis must prove that a present stored reference never outlives its
@@ -1121,7 +1176,7 @@ conditional acquisition and pins the target on success.
 An optional pointer adds another independent layer:
 
 ```zax
-maybeOwner : MyValue * unique ?
+maybeOwner : MyValue * unique?
 ```
 
 It distinguishes an absent optional wrapper from a present vacant pointer and
@@ -1154,41 +1209,62 @@ disposition.
 
 Even a zero-storage boxed type requires a semantic presence distinction.
 
-## Optional interception and payload forwarding
+## Stances on an optional and its contained value
 
-Transfer stance attaches once to the complete optional source:
+An optional has two stances. The stance written before `?` belongs to the
+contained value; the stance written after `?` belongs to the optional itself.
+Copying or moving the whole optional also copies or moves the contained value,
+so the optional's own stance may name only stances that the contained value's
+stance also allows:
+
+| Contained value's stance | Allowed stances for the optional itself |
+| --- | --- |
+| `copy` | any |
+| `move` | `loan`, `move`, `last` |
+| `last` | `loan`, `last` |
+| `deep` | `loan`, `deep` |
+| `loan` | `loan` only |
 
 ```zax
-MyValue readonly? writable * immutable * varying deep
+slot : MyPayload move? loan      // a pinned slot whose contents may be moved out
+
+keep(last slot)                  // fine: takes the contained value; slot becomes empty
+other := slot as move            // error: the slot itself is pinned
+slot .= makePayload()            // fine: builds a new contained value in place
+
+broken : MyPayload loan? move    // error: moving the optional would move a pinned value
 ```
 
-The optional layer owns presence and conditional payload lifetime. When its
-selected contract forwards transfer:
+When the optional's own stance is left out, it is the contained value's
+stance, which the table always allows: `MyPayload move?` is a `move` optional.
+In a nested optional, each layer takes the stance of the layer inside it.
 
-- an absent optional performs no boxed transfer;
-- a present optional forwards the accepted stance to its payload as required by
-  the optional operation;
-- nested wrappers intercept at each present layer;
-- wrapper qualifiers do not rewrite boxed qualifications;
-- and pointer or reference payloads retain their own ownership and referent
-  authority.
-
-These generic post-unary forms are current:
+A stance written at a use on the whole optional is limited by the optional's
+own stance. Any of the five can be written, with no phrase fence:
 
 ```zax
+source as loan
 source as copy
-source as deep
 source as move
 source as last
+source as deep
 ```
 
-They need no phrase fence. This rule does not imply matching protected
-pre-unary `copy` or `deep` optional adapters.
+When the optional is copied, moved, or finished as a whole:
 
-Custom containing operations own their member policy. `move` or `last` on a custom
-body does not blindly stamp every projected member with destructive stance.
-Complete projection and custom interception are defined by
-[Zax transfer stances](transfer-stances.md#projection-and-aliases).
+- an empty optional has no contained value, so nothing else happens;
+- a present optional passes the same stance on to its contained value;
+- a nested optional does the same at each layer that is present;
+- the optional's own qualifiers do not change the contained value's
+  qualifiers; and
+- a contained pointer or reference keeps its own ownership and the access it
+  gives to what it refers to.
+
+A type that writes its own `move` or `last` operation decides what happens to
+each member. Writing `as move` or `as last` on the whole value does not apply
+that stance to every member automatically: each member follows its own
+declared stance, and a stronger transfer from a member must be written. Complete member rules are defined by
+[Zax transfer stances](transfer-stances.md#members).
 
 ## Swapping optional values
 
@@ -1292,7 +1368,7 @@ Future work owns:
   and source-view syntax;
 - `:=` value/reference inference;
 - self-assignment and alias policy beyond the optional guarantees here;
-- exact unsafe assertion categories;
+- final names for the optional safety categories;
 - optional pattern matching and presence binding;
 - async construction, transfer, and cancellation;
 - exact reference-handle representation and optional pointer layout;

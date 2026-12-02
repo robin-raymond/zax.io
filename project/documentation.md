@@ -55,6 +55,7 @@ using the language with the language maintainer who decides its design.
 | `project/rehydrate.md` | Generic source for the post-compaction copy/paste prompt | Current source; agents do not proactively read it |
 | `project/documentation.md` | Documentation architecture | Current for the concerns owned here |
 | `project/teaching-debt.md` | Suggested process for a separately assigned teaching refresh | Current task-specific guidance; not ordinary onboarding |
+| `project/review-prompt.md` | Instructions and current model choices for the reviews that validate promoted teaching | Current task-specific guidance; read when running a review, not ordinary onboarding |
 | `project/teaching-debt-log.md` | Durable unresolved current-owner teaching observations | Live non-authoritative queue; read only for targeted disposition or refresh |
 | `project/work/` | The one active numbered work unit | Non-normative working material |
 | `project/raw/` | Indexed future-work input whose lasting location is not yet known | Non-authoritative and available through consequence-driven reading |
@@ -172,6 +173,11 @@ file when a concrete consequence makes it relevant. The next applicable
 documentation fit dry run must propose whether each file moves to a
 domain-oriented owner, remains temporary, or retires.
 
+Before retiring or moving a raw file, check the links to it from current
+owners, routers, other raw files, and other promoted material, and update or
+remove each one. Links from numbered work, active or archived, do not count:
+see [retiring files](#retiring-files-never-waits-for-work-item-links).
+
 ### Teaching-debt guidance and log
 
 `project/teaching-debt.md` explains motivated, suggested techniques for a
@@ -282,6 +288,114 @@ source and its comments as well as in the surrounding explanation.
 - Establish shared behavior before explaining variations. Organize differences by
   the property that actually varies so document structure does not make an
   ordinary family member appear categorically special.
+- Do not write `...` in a parameter or result position, in source or in prose
+  such as `(result : ...)`; it reads as a variadic pack. Use a concrete type,
+  or describe the declaration in words. `// ...` and `{ ... }` for elided
+  bodies remain clear.
+- Do not use a coined term, such as a name for a form or a rule, before it is
+  defined. If the term is not worth defining, describe the thing in plain
+  words wherever it appears.
+- Say the concrete thing. Stock phrasings such as "says so", "cannot write
+  out", or "meets X" make a reader guess the actual claim, and an unclear
+  pronoun such as "it" in a rule leaves the reader unsure what the rule
+  applies to.
+
+### Write the way you would explain it to a colleague
+
+Programmer-facing text must read like a knowledgeable person explaining the
+language out loud. Dense, abstract, or specification-like phrasing is a defect
+even when it is technically accurate. Apply these rules to every sentence:
+
+- **Say who does what.** Name the actor and the action: the caller writes,
+  the compiler selects, the constructor runs. Avoid sentences where an
+  abstraction acts, such as "the offer is accepted" or "the stance governs".
+- **Name the thing instead of "it", "its", or "this"** whenever more than one
+  thing could be meant.
+- **Do not use metaphors or invented labels.** A type has no "head"; it has a
+  definition. A type does not "gain" an operation; it defines one or is not
+  allowed to. A caller does not grant "authorization"; it writes a stance.
+- **Do not carry discussion vocabulary into teaching.** Words that were useful
+  while designing, such as "least offer", "ceiling", "authority", or
+  "material", must be replaced by the plain claim they stood for, or defined
+  before use.
+- **Pair every rule with source.** Put a short code example next to the rule
+  it demonstrates, with comments that say what happens on each line.
+- **State exceptions where the rule is stated.** When a rule has an
+  exception, give it in the same sentence or the next one, not in a later
+  section. For example, a sentence about stance fallback also says that `deep`
+  never falls back.
+- **Prefer short, common words.** Write "allows" rather than "ever permits",
+  "defines" rather than "acquires", and "is an error" rather than "is
+  unavailable for invocation" when the meaning is the same.
+- **Read it aloud.** If you would not say the sentence to a colleague, rewrite
+  it.
+
+These rules come from one reader problem. A reader learning a rule needs to
+know four things: who acts, what they do, to which value, and what happens as
+a result. A sentence fails when the reader has to reconstruct any of those
+from context the writer had but the reader does not. Abstract verbs ("hand
+out", "accept", "govern"), pronouns with several possible referents ("it",
+"this"), comparisons without a measure ("more", "stronger" without saying
+stronger than what), and words that sound technical but name nothing defined
+all hide one of the four.
+
+For example, "An `=` cannot hand out more than it was given" leaves the
+reader to guess what is handed out (the destination? a reference to it?), to
+whom, more of what (permission? copies?), and what "given" refers to (the
+caller's stance? the receiver?). The writer knew: the `=` returns its
+receiver `_` as a reference, and `_` is a loan when the `=` declares no
+receiver stance, so returning it through a `& copy` result would let the
+caller copy a value the `=` was only lent. Saying exactly that, in that order,
+is the fix. Avoiding the original words is not: a replacement such as "an `=`
+cannot widen its access" fails the same way.
+
+The table shows the pattern, not a list of banned sentences:
+
+| Instead of | Write |
+| --- | --- |
+| The parameter's declared stance only sets the least offer the caller must write. | A parameter declared `move` accepts only calls that write `as move` or `as last`. |
+| The member receives the caller's exact authorization. | The member is passed on with the stance the outer reference parameter declares. |
+| A type may state, in its head, which transfers it ever permits. | A type's definition can list the transfers it allows, right after `type`. |
+| It never gains `move`, `last`, or `deep`. | Defining a `move`, `last`, or `deep` operation for it is an error. |
+| An arbitrary function does not acquire invented behavior merely because the syntax parses. | `= default` works only where Zax defines a default. An ordinary function has none. |
+| Its declared stance does not limit or rewrite that offer. | The parameter's declared stance does not change the stance the caller wrote. |
+| An `=` cannot hand out more than it was given. | When an `=` declares no receiver stance, `_` is a loan inside it, so returning `_` through a `& copy` result is an error: the caller could then copy a value the `=` was only lent. |
+
+**Why these slips keep happening.** A writer who has just worked through a
+design still holds its context, so a compressed phrase decodes fine for them.
+A reader who arrives cold has only the sentence. The forms below recur most
+often; each is a place where the writer's context silently filled a gap:
+
+- **Code that acts.** "A slice parameter must write its stance" or "an array
+  layer writes its dimensions". Code doesn't write anything: the programmer
+  writes, and a declaration includes. Making a construct the actor leaves the
+  reader wondering whether something happens at runtime.
+- **Pronouns that reach back.** "theirs", "them", and "it" pointing across a
+  clause or sentence boundary. If the noun isn't in the same sentence, repeat
+  the noun.
+- **Unfinished comparisons and consequences.** "so less has to be left
+  behind", "and so its capacity". When a sentence implies "so X", say what X
+  is.
+- **Places without a referent.** "here" or "below" in a rule. Name the
+  situation instead, such as "programs that finish elements in place".
+- **Stock or vague verbs.** "say so", "be worked on", "reaches", "takes from",
+  "builds nothing from it". Each stands in for a concrete operation the
+  writer knew; write that operation.
+- **A subject that drifts between paragraphs.** "receives all of them" right
+  after a paragraph about copying. When a paragraph changes topic, establish
+  the new subject again.
+- **A compressed rule with a surprising edge.** "A compiler may say an
+  `unsafe` looks unnecessary but may not accept the code without it" sounds
+  self-contradictory until the reason is given. When a rule would surprise a
+  reader, give the reason and the mechanism in the same place.
+
+These are not banned phrases. The same words can be clear where the noun or
+consequence sits right beside them. The test is whether a reader with only
+the sentence can tell who acts, on what, and with what result.
+
+When work is delegated, the delegating agent gives these rules to the writer
+and then reads every changed section itself. A search for known bad phrases
+does not replace reading the text.
 
 ### Raw material carries the same obligation
 
@@ -465,7 +579,9 @@ edits may become difficult for a cold reader only in combination.
 
 That inevitability is not permission to lower the teaching standard. Agents
 still make a conscientious reader-focused effort in every current `language/`
-section they materially change. The teaching-debt process captures residual
+section they materially change, and every change leaves the edited text clearer
+than it was. New or rewritten material meets the teaching standard, not the
+level of the text around it. The teaching-debt process captures residual
 problems despite that effort or outside the authorized change; it is not a place
 to defer knowingly poor teaching.
 
@@ -719,6 +835,11 @@ naturally. Use explicit maturity labels in prose or local subsections when a
 reader could otherwise confuse an observation, proposal, question, aligned
 finding, or deferral.
 
+Keep the current proposal and the open questions where a reviewer can find
+them, separate from the history of how they were reached. When a working record
+stops being reviewable, restructure it instead of adding to it; Git history
+keeps the earlier layout.
+
 ### Fixed initiating input
 
 The initiating input contains the aligned information known when the work item
@@ -754,6 +875,22 @@ human instruction or a concrete audit or recovery need.
 The scope may expand when discussion or a concrete consequence makes additional
 material relevant. Explain the need and read only enough to follow that
 consequence responsibly.
+
+### The first deliverable is a set of decisions
+
+The first substantive output of every work item is a workable set of
+decisions for the language maintainer: the issues the concern is likely to
+raise, each with concrete Zax examples, the realistic options, what each
+option costs, and a recommendation. The maintainer should be able to act on
+it, deciding item by item, without first reconstructing the questions from an
+evidence summary.
+
+The reason is practical. A record that surveys everything but leaves the
+questions implicit makes the maintainer do the analysis again, and a
+question asked without examples or a recommendation is hard to answer well.
+Supporting evidence, tensions, and deferrals still belong in the record;
+they sit underneath the decisions rather than replacing them. The decision
+list can change as discussion proceeds; restructure the record when it does.
 
 ### Consequences and deferrals
 
@@ -872,10 +1009,16 @@ After the dry run:
 2. Align on the lasting owners and coherent repository-wide change set.
 3. Wait for explicit edit authorization.
 4. Apply only the authorized promotion.
-5. Validate the resulting current documentation.
+5. Validate the resulting current documentation, including the comprehension
+   and sentence-level reviews described in [review prompts](review-prompt.md).
 
 Relocate useful content before archiving the working file. Current owners must
 not depend on archived work for meaning.
+
+The agent that holds the discussion writes the promoted teaching itself. The
+subtleties of a finding rarely survive a handoff, so delegation is limited to
+mechanical changes, such as a spelling migration, and to independent review,
+such as the cold-reader check.
 
 The language maintainer may stage changes to preserve a before/after comparison
 boundary. Staging does not imply acceptance, approval, or permission to commit.
@@ -909,6 +1052,18 @@ tree. Their prose and links may name paths that existed when the work was
 performed. A targeted audit uses Git history to recover that repository state.
 Do not retain otherwise valueless compatibility stubs or rewrite archived
 records merely to keep every historical link resolving in the current tree.
+
+### Retiring files never waits for work-item links
+
+Do not hold back retiring, moving, or renaming a file to keep links in any
+numbered work item resolving, including the active one. Git history exists for
+that. A work item's fixed initiating input, reading scope, and record may keep
+naming the old path; a reader recovers it from history. When a work item
+closes, the repository should already be in its proper final state.
+
+The link check that does apply covers promoted material: before retiring or
+moving a file, update or remove every link to it from current owners, routers,
+raw files, and other live documentation, so that no live reading path breaks.
 
 ## Operating-prompt source maintenance
 
@@ -969,7 +1124,21 @@ For an authorized documentation change, check the applicable items:
   reviews the changed owner sections as a reader arriving directly. It reports
   what it cannot follow, leaked discovery history, and examples without an
   evident purpose. The promoting agent's own cold-reader check is not a
-  substitute, because it shares the working context.
+  substitute, because it shares the working context. Give the cold reader the
+  [colleague-voice guidance](#write-the-way-you-would-explain-it-to-a-colleague),
+  including why its slips recur, and ask it also to flag every sentence whose
+  meaning it had to infer rather than read, and to name what each pronoun in
+  a rule refers to. A model reads agent phrasing easily, so without that
+  request it tends to pass sentences a human would stumble on. The language
+  maintainer's own read-through remains the final test.
+- After a substantial promotion or teaching rewrite, a second independent
+  agent reviews every changed sentence, example comment, and table cell
+  against the colleague-voice and example rules, and reports clear errors
+  separately from judgment calls. The promoting agent decides on every
+  finding: it fixes the text, records the finding as teaching debt, or rejects
+  it with a reason. Run both reviews on a different model from the writer's
+  when possible. The instructions for both reviews and the current model
+  choices are in [review prompts](review-prompt.md).
 - Mirrored stable operating-prompt guidance agrees.
 - Both operating-prompt sources retain the generic active-work placeholder.
 - The `project/README.md` active-work pointer and next number agree with actual
@@ -986,10 +1155,10 @@ For an authorized documentation change, check the applicable items:
 - Moves update destinations, indexes, and references coherently.
 - No obsolete compatibility stub remains without a real constraint.
 - Lower-case naming is followed except for `README.md`.
-- Local links and heading anchors resolve throughout the live tree. Historical
-  links inside `project/archive/` may require Git history and are excluded from
-  live-link validation; the current archive router's own live links must still
-  resolve.
+- Local links and heading anchors resolve throughout the live tree. Links
+  inside numbered work, in `project/work/` or `project/archive/`, may name
+  retired or moved paths, require Git history, and are excluded from live-link
+  validation; the current archive router's own live links must still resolve.
 - Markdown renders coherently.
 - Staged and unstaged review boundaries are preserved, including untracked paths
   when that boundary is being relied upon or reported.

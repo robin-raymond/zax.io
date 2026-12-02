@@ -7,7 +7,7 @@
 | Applies To | Trust, sandboxing, source resolution, immutable identity, provenance, durable builds, and required language support supplied by the toolchain |
 | Owns | Preservation of aligned pressures, threats, required-support and linkage questions, and unresolved mechanisms |
 | Does Not Own | Accepted build/dependency semantics or implementation contracts |
-| Source / Provenance | Work item `001`, Zax purpose and design principles; operator and foundational-support pressure; work item `036` instantiation-depth and writable-setting pressure |
+| Source / Provenance | Work item `001`, Zax purpose and design principles; operator and foundational-support pressure; work item `036` instantiation-depth and writable-setting pressure; work item `042` import-definition pressure |
 
 ## Aligned pressure
 
@@ -121,8 +121,8 @@ Current [namespace/module design](../../language/namespaces-and-modules.md)
 establishes that every import creates one generative module instance:
 
 ```zax
-First :: import Module.Dependency
-Second :: import Module.Dependency
+First :: import Module.DependencyDefinition
+Second :: import Module.DependencyDefinition
 ```
 
 `First` and `Second` have distinct declaration identities and individualized
@@ -145,6 +145,50 @@ declaration identities and semantic inputs rather than only source text.
 Exact namespace injection can deliberately share one already imported dependency
 and its state. That sharing must not arise merely because two import requests
 hash alike.
+
+### Import definition members
+
+Current [namespace/module design](../../language/namespaces-and-modules.md#import-definitions)
+makes the name after `import` an import definition: an ordinary type whose
+members describe what to import. A type is a definition when it has the members
+`import` requires, and importing any other type is an error that names the
+missing members:
+
+```zax
+MyGeometryDefinition :: type {
+  location final : String = "https://example.com/geometry.git"   // illustrative
+  version final : String = "2.1"                                 // illustrative
+}
+
+Geometry :: import Module.MyGeometryDefinition   // valid
+
+Point :: type {
+  x : Float
+  y : Float
+}
+
+Broken :: import Module.Point        // error: Point lacks the members a definition needs
+```
+
+A definition may also be written in place as an anonymous type:
+
+```zax
+MyGeometry :: import :: type {
+  location final : String = "https://example.com/geometry.git"   // illustrative
+}
+```
+
+This work must define:
+
+- the required members and their types, all of which must be compile-time
+  values;
+- which members are optional;
+- the version an importer requests, which is a member of the definition rather
+  than a setting in the import body; and
+- how a member's value maps onto source acquisition, selectors, and locking.
+
+Settings that apply to one instance, such as `safe-verification`, stay in the
+import body; they are not definition members.
 
 ### Import repeat and cycle identity
 
@@ -205,6 +249,37 @@ constraints they must meet:
   starts with the directive state in effect at the inclusion line, and its own
   ranges end at its end. See
   [directive ranges](../../language/compiler-directives.md#what-bounds-a-range).
+- **Inclusion does not carry names.** An included or generated file has its own
+  `Local` namespace. The including file's `Local` names are not visible in it,
+  and its own `Local` names do not leak out. See
+  [file-local names](../../language/namespaces-and-modules.md#file-local-names-local).
+  Root names behave differently, and the inclusion design must keep both of
+  these:
+
+  ```zax
+  // file: main.zax
+  Point :: type {                    // a root declaration in main.zax
+  }
+
+  namespace Local {
+    Helper :: alias type Shapes.Helper
+  }
+
+  [<source="extra.zax">]             // legacy inclusion syntax, illustrative
+
+  // file: extra.zax
+  p : Point                          // valid: root names available at the inclusion line are visible
+  Helper :: type {                   // valid inside extra.zax, but collides in main.zax
+  }
+  ```
+
+  - An included file sees the root names available at the inclusion line,
+    because the module root is shared.
+  - The included file's own `Local` applies while it is processed. When
+    processing returns to the including file, that file's `Local` is restored.
+    A root declaration from the included file then collides with a
+    same-named `Local` name of the including file. The error is reported in
+    the including file.
 - **Reproducibility.** The legacy `generated=yes` check compares file
   timestamps, which conflicts with reproducible builds. Writing files from
   compile-time code is a host-world effect of
@@ -220,8 +295,14 @@ constraints they must meet:
   values come from build configuration. See
   [compilation information](../../language/compile-time-code.md#compilation-information).
 - **Import versions.** `deprecate` `min` and `max` compare against the version an
-  importer requests. This work defines how an import requests a version, and
-  should review those two options when it does.
+  importer requests. That request is a member of the import definition (see
+  "Import definition members"). This work defines it, and should review those
+  two options when it does.
+- **"Import" wording for inclusion.** The legacy `source` section says matched
+  files "are imported in ascending ASCII sort order". Current design separates
+  source inclusion, which carries directive state, from import, which never
+  does. When this section is consumed, describe inclusion without the word
+  "import".
 - **Instantiation depth.** [Generics](../../language/generics.md#limits) sets a
   compiler-wide default instantiation depth of `4096`, raised per declaration
   with `[<instantiation-depth=...>]`. Build configuration should be able to

@@ -6,7 +6,7 @@
 | Audience | Human developers reading, writing, or evaluating Zax |
 | Applies To | Programmer-facing value construction, reconstructive replacement, and destruction; not a formal grammar or specification |
 | Implementation State | Not established by this repository |
-| Owns | Ordinary constructors and destructors; contextual/explicit constructor participation; automatic and explicit member lifecycle operations; the uses of `.=`, including first construction of explicitly controlled members and the first-construction state rule; construction asserted at an opaque operation; construction packets; lifecycle declaration states; qualifier-complete generated `copy` families; generated assignment result; complete reconstructive replacement with protected `.=`; replacement constructors, resource retention, packets, and results; construction/destruction authority; wrapper-owned contained reconstruction with `.=`; optional and variant integration at the common lifecycle depth; automatic local, body, and flow-header lifetime ending and destruction order across normal and abrupt scope exits; proof and checked-access boundaries for conditionally live storage; manual and delayed construction boundaries; lifecycle costs, diagnostics, and formatting |
+| Owns | Ordinary constructors and destructors; contextual/explicit constructor participation; automatic and explicit member lifecycle operations; the uses of `.=`, including first construction of explicitly controlled members and the first-construction state rule; construction asserted at an opaque operation; construction packets; lifecycle declaration forms, including how forbidden declarations take part in selection; a type's `transfer` list and its effect on generation and `= forbidden`; qualifier-complete generated `copy` families; constructor receiver stances and constructor selection by source and receiver; `= default` for `move`, `last`, and `deep`; lifecycle-source authority; generated assignment's `self` result; complete reconstructive replacement with protected `.=`; replacement constructors, resource retention, packets, and results; construction/destruction authority; wrapper-owned contained reconstruction with `.=`; optional and variant integration at the common lifecycle depth; automatic local, body, and flow-header lifetime ending and destruction order across normal and abrupt scope exits; proof and checked-access boundaries for conditionally live storage; manual and delayed construction boundaries; lifecycle costs, diagnostics, and formatting |
 | Does Not Own | Complete transfer meaning and fallback ([transfer stances](transfer-stances.md)); composition publication and forwarding ([Zax composition](composition.md)); complete [optional behavior](optional-values.md); complete [variant behavior](variants.md); unmanaged [union behavior](unions.md); integer realization and numeric-source candidate behavior ([integer literals and realization](integer-literals.md)); declaration/qualifier behavior ([declarations and bindings](declarations-and-bindings.md), [qualifiers](qualifiers.md)); shared invocation selection ([function invocation](function-invocation.md)); cohesive [exceptional result flow](except.md); `using` resource enrollment and structural disposal ([Zax `using`](using.md)); flow-transfer/post-operation behavior ([core flow control](core-flow-control.md)); [reference lifetime](lifetimes-and-references.md); or general [safety contracts](safety-and-analysis.md) |
 
 ## Mental model
@@ -323,11 +323,11 @@ places that member under explicit constructor control:
 
 ```zax
 MyType :: type {
-  foo : Foo * = @
-  bar : Bar * = @
+  foo : Foo * last = @
+  bar : Bar * last = @
 
   +++ final : ()(
-    arena : MyArena &
+    arena : MyArena mutable writable loan &
   ) = {
     _.foo = @{ arena }
 
@@ -341,11 +341,10 @@ For this selected constructor:
 
 - the presence of direct `_.foo = @...` suppresses `foo`'s automatic pointee
   allocation before body entry;
-- the pointer member itself is initialized vacant, with its
-  declaration-attached schedule ready to adopt an allocation;
+- the owning raw pointer member starts vacant, ready to hold an allocation;
 - the first reached direct allocation fills that empty slot; and
-- a later reached direct allocation dispositions the current allocation and
-  installs its replacement.
+- a later reached direct allocation frees the current allocation and installs
+  its replacement.
 
 Direct allocation assignment is available for any typed pointer destination.
 The constructor-specific behavior here is only suppression: syntactic
@@ -377,7 +376,7 @@ follows the ordinary replacement requirements:
 ```zax
 MyType :: type {
   label : Label immutable writable varying
-  view : Label readonly varying &
+  view : Label readonly varying loan &
   fixed final : Label
 
   +++ final : ()(first : Label, second : Label) = {
@@ -445,7 +444,7 @@ A loop is rejected, even when it would construct only once:
 make final : (
   result : Item
 )(
-  candidates : Item[]
+  candidates : Item copy[]
 ) = {
   each candidate : in candidates {
     if candidate.matches() {
@@ -487,6 +486,25 @@ The compiler also diagnoses:
 - constructing one still-live member lifetime more than once through `+++`;
 - conflicting call-site and constructor-body construction of one member; and
 - normal return with an incomplete instance.
+
+Passing the incomplete `_` to code the compiler cannot see is also an error,
+because that code might touch a member not yet constructed:
+
+```zax
++++ final : ()() = {
+  _.sensor .= makeSensor()
+  calibrate(_)         // error: _ is incomplete; log is not built yet
+  _.log .= makeLog()
+}
+```
+
+The better fix passes only what is ready, such as `calibrate(_.sensor)`. When
+the whole instance must be passed, `safe<partial-instance-access>{...}` vouches
+that the code touches only constructed members and keeps nothing. Publishing
+the incomplete instance, for example registering it where other code can reach
+it later, uses `safe<partial-instance-escape>{...}` to vouch that nothing uses
+it before it is complete; registering after every member exists needs no
+claim.
 
 ## Construction packets
 
@@ -712,8 +730,9 @@ precedence rules still apply inside each entry.
 For each value-producing entry in source order:
 
 1. evaluate its expression;
-2. immediately initialize or bind the selected input slot according to its
-   `copy`, `move`, `last`, reference, pointer, or other parameter semantics; and
+2. immediately build or bind the selected input: a by-value input is built by
+   the constructor the stance written on that entry chooses, and a reference
+   or pointer input is bound to the caller's value; and
 3. complete the observable effects of that binding before evaluating the next
    entry.
 
@@ -734,8 +753,9 @@ storage request fails. Complete allocation ordering is defined by
 - A copied input captures the source value when that entry is evaluated.
 - A reference input binds at evaluation but observes later changes to its
   referent.
-- A by-value `deep`, `move`, or `last` input performs its required parameter
-  construction during that entry's binding.
+- A by-value input is constructed when that entry is bound. The stance the
+  caller writes chooses which constructor runs. The parameter's declared stance
+  does not change the stance the caller wrote.
 - A `move`- or `last`-stanced reference binds directly to caller-owned storage;
   the selected lifecycle body may take resources later during its complete
   call.
@@ -797,9 +817,9 @@ An explicit `_.member .= ...` or `_.member.+++()` in the selected constructor
 body conflicts because both operations attempt to construct the same member. The compiler diagnoses
 that conflict.
 
-Low-level code may eventually use a narrow unsafe lifecycle assertion when
-opaque control flow makes the apparent conflict valid. The syntax and formal
-guarantees for such assertions remain future safety and analysis-control work.
+Low-level code may eventually need a narrow claim when opaque control flow
+makes the apparent conflict valid. No category for it exists yet; this remains
+future safety and analysis-control work.
 
 ### Structural construction and transformation
 
@@ -813,7 +833,7 @@ only a designator for its physical place. Construction must establish the
 complete containing member; it never default-constructs that member and then
 assigns through the route silently.
 
-A type with custom copy or lifecycle behavior remains an atomic structural leaf
+A type with custom `copy` or lifecycle behavior remains an atomic structural leaf
 unless a future type-owned bridge permits flattening through it. A same-storage
 compatible reference begins no destination lifetime, so direct destination
 construction or destruction through that view is unavailable.
@@ -873,45 +893,36 @@ constructed for it.
 
 ## Declared and generated lifecycle operations
 
-For the lifecycle operations reviewed here, Zax distinguishes five declaration
-states:
+A constructor, destructor, replacement constructor, assignment, or other
+operator declaration ends in one of four ways:
 
 | Form | Meaning |
 | --- | --- |
-| Declaration with a body | Use the programmer-defined implementation |
-| Bodyless declaration | Claim an unavailable shape that blocks weaker selection until later completion supplies an implementation |
+| A body, `= { }` | Use the programmer-defined implementation |
 | `= default` | Require the compiler to supply the language-defined default implementation |
 | `= existing` | Explicitly satisfy this shape using a compatible existing operation |
 | `= forbidden` | Permanently prohibit this operation shape |
 
+A declaration that ends in none of these is an error. A forgotten body is
+reported where it was forgotten:
+
+```zax
+MyValue :: type {
+  +++ final : ()(source : MyValue mutable writable move &)
+  // error: write a body, = default, = existing, or = forbidden
+}
+```
+
 `forbidden` is a hard prohibition. Generation or compatibility fallback cannot
 restore the operation.
 
-### Bodyless declarations
-
-A bodyless declaration claims its signature and suppresses automatic generation
-for that shape. It participates in match-quality comparison while remaining
-unavailable for invocation.
-
-- If it is the best match, selection fails because the type does not currently
-  support the operation. The compiler does not fall through to a weaker
-  candidate.
-- If a latent generated candidate would match better, the compiler requires an
-  explicit declaration for that better shape rather than generating it
-  silently.
-- Later completion may supply the missing implementation.
-
-A bodyless declaration and an abstract composition role answer different
-questions. A bodyless lifecycle declaration reserves an unavailable operation
-on this same type until later completion provides it. An `abstract` role asks an
-immediate container to provide a declaration and requires that declaration to
-name the role with `fulfill`. One form never turns into the other implicitly.
-See
+A type that needs its container to supply an operation declares an `abstract`
+role, which a container with a fulfill member of that type supplies; see
 [`abstract` roles and `fulfill`](composition.md#abstract-roles-and-explicit-fulfillment).
-
+A [contract](contracts.md#construction-and-destruction) may declare `+++` and
+`---` for its own members, but neither may use its roles.
 Composition also defines `= via member.operation` adapters and
-`= forbidden family` exposure fences. Neither adds another lifecycle
-declaration state to this table.
+`= forbidden family` exposure fences. Neither adds another form to this table.
 
 ### `default`, `existing`, and `forbidden`
 
@@ -923,26 +934,40 @@ exists:
 +++ final : ()() = default
 ```
 
-An arbitrary function does not acquire invented behavior merely because the
-syntax parses:
+`= default` works only where Zax defines a default: constructors, assignment,
+replacement, and the transfer operations described below. An ordinary function
+has no default:
 
 ```zax
-myFunc : ()() = default // error: no language-defined default implementation
+myFunc : ()() = default // error: an ordinary function has no default
 ```
 
-`= existing` deliberately reuses a compatible operation:
+`= existing` says that a declaration does exactly what another operation the
+type already has does. A common case is two qualifier shapes of the same
+assignment. Assigning from a source in a `final` place and from a source in a
+`varying` place are separate declarations, but a type usually wants both to
+behave the same:
 
 ```zax
-+++ final : ()(value : Value copy) = {
-  // Programmer-defined copy behavior.
+operator binary '=' final : (
+  result self # : Value &
+)(
+  source : Value mutable readonly varying copy &
+) mutable writable varying = {
+  // Programmer-defined assignment.
 }
 
-+++ final : ()(value : Value move) = existing
+operator binary '=' final : (
+  result self # : Value &
+)(
+  source : Value mutable readonly final copy &
+) mutable writable varying = existing
+// assigning from a source in a final place uses the assignment above
 ```
 
-Callable compatibility alone does not establish lifecycle-contract
-compatibility. `existing` makes reuse explicit when `copy`, `move`, source-state, or
-cost behavior might otherwise differ.
+Two declarations with compatible signatures are not interchangeable
+automatically, because they can differ in cost or in what they leave in the
+source. Writing `= existing` states that the reuse is deliberate.
 
 `= forbidden` prohibits the exact shape:
 
@@ -950,6 +975,38 @@ cost behavior might otherwise differ.
 +++ replacement final :
   ()(source : Source) = forbidden
 ```
+
+**Forbidden declarations take part in selection like any other candidate.**
+The compiler never removes them before comparing candidates. So a forbidden
+declaration blocks every call it would win, and fallback stops when it reaches
+one:
+
+| Where the forbidden candidate stands | Result |
+| --- | --- |
+| It is clearly the best candidate | It is chosen, and the call is an error |
+| Another candidate is clearly better | The better candidate runs; the forbidden one does not matter |
+| It ties with another candidate, each better on a different input | The call is ambiguous: an error that names the forbidden candidate |
+| Fallback reaches it | Fallback stops there and goes no further |
+
+Here `as last` finds no `last` constructor and falls back to `move`. The
+`move` constructor exists and is forbidden, so the line is an error instead of
+falling back further to `copy`:
+
+```zax
+MyValue :: type transfer copy move last {
+  +++ final : ()(source : MyValue mutable writable move &) = forbidden
+}
+
+x : MyValue = other as last   // error: fallback reaches the forbidden move constructor and stops
+y : MyValue = other           // fine: the generated copy constructor runs
+```
+
+A tie with a forbidden candidate stays an error. If the forbidden candidate
+quietly dropped out of a tie, forbidding one shape would change which other
+declaration runs, and the author would never learn that the two declarations
+overlap. A constructor can also be chosen by the stance of the value it
+builds, so the same rules apply to that input;
+[constructor receiver stances](#constructor-receiver-stances) shows them.
 
 ### Demand-driven generation
 
@@ -963,8 +1020,7 @@ compiler does not guess. The programmer resolves the demanded shape by:
 - providing a body;
 - writing `= existing`;
 - writing `= default`;
-- writing `= forbidden`; or
-- leaving a bodyless requirement for later completion.
+- writing `= forbidden`.
 
 No error is required for an unused latent ambiguity.
 
@@ -972,105 +1028,396 @@ A generated empty constructor exists only when every required member has a
 viable default or declared initialization path. Declaring the default-construction
 shape suppresses generation of that shape.
 
-For a containing type, a generated operation selects member operations that
-satisfy the generated lifecycle contract. It does not select any callable member
-operation merely because one exists.
+A generated operation for a type is built from the same operation on each
+member. A generated `copy`, for example, copies each member with that member's
+own `copy` operation. It never uses some other member function just because one
+happens to fit.
 
-Generated `copy` is the conservative transfer baseline. Zax does not generally
-generate `deep`, `move`, or `last` operations:
+`copy` is the only transfer operation the compiler generates automatically. A
+type has `deep`, `move`, or `last` only when it declares them, by writing a body
+or by [opting in to the default](#opting-in-to-default-move-last-and-deep).
+When a type has no operation for the stance a caller writes, a weaker one is
+used:
 
-- `deep` requires an exact `deep` declaration;
-- `move` falls back to `copy` when no `move` declaration exists;
-- `last` falls back to `move` and then `copy`;
-- and a generated containing `copy` selects the exact member `copy` operations
-  required by its contract.
+- `last` falls back to `move`, and then to `copy`;
+- `move` falls back to `copy`;
+- `deep` never falls back: without a `deep` operation, `as deep` is an error.
 
-Complete stance meaning and fallback are defined by
+A type's [transfer list](#declaring-which-transfers-a-type-allows) can leave a
+stance out entirely, and the compiler then generates no operation for that
+stance. What each stance means, and how fallback works, are explained in
 [Zax transfer stances](transfer-stances.md#fallback).
 
 Reflection must eventually distinguish declared, generated, explicitly
-defaulted, delegated-to-existing, bodyless, and forbidden operations.
+defaulted, delegated-to-existing, and forbidden operations.
 
-### Generated copy construction and assignment
+### Declaring which transfers a type allows
 
-Generated `copy` is one compiler-owned schema exposed as exact,
-qualifier-complete declarations. It is not a qualifier-erased prototype.
+A type's definition can list the transfers it allows, right after the `type`
+keyword:
 
-Construction creates a new value lifetime, so both mutable and immutable values
-may have generated `copy` constructors. For a mutable value shape, the compiler
-conceptually supplies exact source-place variants:
+```zax
+MyPoint :: type transfer copy {
+  x : Integer
+  y : Integer
+}
+// MyPoint allows only copy: defining a move, last, or deep operation for it is an error
+
+MyOwnedFile :: type transfer move {
+  handle : Integer
+
+  +++ final : ()(source : MyOwnedFile mutable writable move &) = {
+    // take the handle and leave source vacant
+  }
+}
+// a MyOwnedFile can be moved, never copied
+```
+
+Code that uses these types follows the list:
+
+```zax
+inspect final : ()(file : MyOwnedFile readonly loan &) = {
+}
+
+useFile final : ()() = {
+  file : MyOwnedFile
+  inspect(file)                        // fine: inspect takes a loan; nothing is duplicated
+  other : MyOwnedFile = file           // error: MyOwnedFile has no copy
+  owner : MyOwnedFile = file as last   // fine: falls back to move; file is finished
+}
+```
+
+The `transfer` list names every stance the type allows for building a value
+from another value of the same type, for assigning with `=`, and for replacing
+with `.=`. The stances are written in the order `copy move last deep`; writing
+them in another order is an error.
+`loan` never appears in the list, because lending is not an operation a type
+defines: every type can be lent.
+
+Writing any signature for a stance missing from the list is an error, in the
+type itself or in a [partial](partials.md). That includes `= forbidden`:
+
+```zax
+MyOwnedFile :: type transfer move {
+  handle : Integer
+
+  +++ final : ()(source : MyOwnedFile readonly copy &) = {
+  }
+  // error: copy is not in MyOwnedFile's transfer list (transfer move)
+}
+
+MyPoint :: type transfer copy {
+  x : Integer
+  y : Integer
+
+  // each declaration below is a separate alternative
+  +++ final : ()(source : MyPoint mutable writable move &) = {
+  }
+  // error: move is not in MyPoint's transfer list (transfer copy)
+
+  +++ final : ()(source : MyPoint mutable writable move &) = forbidden
+  // error for the same reason: MyPoint has no move to forbid
+}
+```
+
+Leaving `move` or `last` out of the list means only that the operation does
+not exist. It does not stop callers from writing `as move` or `as last`:
+fallback passes over operations that do not exist. `deep` is the exception: it
+never falls back, so `as deep` on a type without `deep` is an error.
+
+```zax
+moved : MyPoint = point as move   // fine: MyPoint has no move, so copy runs; point is unchanged
+```
+
+A programmer who writes the `= forbidden` above usually wants `as move` on a
+`MyPoint` to be an error. Writing it cannot do that: `MyPoint` has no `move`,
+so `as move` copies. To make a type impossible to duplicate, leave `copy` out
+of its list instead.
+
+A type without `copy` can still be lent: it can be passed to `loan`
+references, and its functions with no receiver stance can be called with no
+stance written. A function declared with a `move` or `last` receiver can still
+be called, as long as the call writes that stance, as in
+`(file as move).close()`. The type's other constructors also still work.
+
+A type for which an independent duplicate makes no sense can leave out
+`deep`:
+
+```zax
+MyConnection :: type transfer copy move last {
+  socket : MySocket * unique
+}
+// no deep: an independent copy of a live connection has no meaning
+```
+
+**A stance missing from the list gets no generated operations.** A
+`transfer move` type gets no generated `copy` constructor and no generated `copy`
+assignment; otherwise the compiler would give it an operation its own list
+does not allow.
+
+**`= forbidden` can remove a single signature of a listed stance.**
+`= forbidden` works on listed transfer stances, replacement constructors,
+assignment signatures, composition's `forbidden family` declarations, and
+ordinary functions:
+
+```zax
+MyMixed :: type transfer copy move {
+  +++ final : ()(source : MyMixed readonly copy &) = forbidden
+}
+// fine: copy is listed; copying from a readonly source is removed
+```
+
+**A `copy` constructor is a constructor whose only input is another value of the
+same type.** Any other constructor is an ordinary constructor. A `move`-only type
+may have one, even if it reads another value of the type:
+
+```zax
+MyOwnedFile :: type transfer move {
+  +++ final : ()(source : MyOwnedFile readonly loan &, mode : MyMode) = {
+    // reopen the file that source names, in another mode
+  }
+}
+// fine: not a copy constructor, and source is not duplicated
+```
+
+`source` is declared `loan &` because the constructor only reads it. `copy &`
+would allow copying a value that cannot be copied. A named function such as
+`duplicate()` that builds a new value through another constructor is allowed
+too: it is not the `copy` operation, and its name tells the reader what it does.
+
+**Listing a stance allows the operation; it does not create it.** If a member
+cannot supply an operation, the generated version of it does not exist. As
+with [demand-driven generation](#demand-driven-generation), that is an error
+only where something tries to use the operation, and the error names the
+member that blocked it:
+
+```zax
+MyBox :: type transfer copy move {
+  file : MyOwnedFile   // transfer move: no copy
+}
+
+box2 : MyBox = box   // error here, not at MyBox's declaration
+```
+
+```text
+error: MyBox has no copy: generated copy needs MyBox.file, and MyOwnedFile
+       has no copy (transfer move)
+```
+
+| Declaration | Copy constructor allowed? | `move` allowed? | What `as move` runs |
+| --- | --- | --- | --- |
+| `transfer move` | No | Yes | `move` if written, otherwise error |
+| `transfer copy` | Yes | No | `copy` |
+| `transfer copy move` | Yes | Yes | `move` if written, otherwise `copy` |
+| No clause | Yes | Yes | whichever function exists now |
+
+In every row that allows a `copy` constructor, writing `= forbidden` on one `copy`
+signature still removes that one generated `copy`, as `MyMixed` shows above.
+
+**A type without a `transfer` list promises nothing.** Its transfers are
+whatever operations it has now, and its own definition or a partial may add
+more. Adding `move` to a type that had only `copy` can break code that uses
+it: wherever such code passes a value, at its last use and with no stance, to
+a by-value parameter with no `via` or into a new variable, `as last` would now run the
+new operation, so the code must start writing a stance. Declaring
+`transfer copy move` from the start avoids that: a stance in the list counts
+as existing when the compiler decides whether a stance must be written, even
+before the operation is written. See
+[when a stance must be written](transfer-stances.md#when-a-stance-must-be-written).
+
+A type's list applies to every value of that type, wherever it is stored: in
+members, array elements, optionals, and generic code. Where the list goes in a
+type definition, and how it is ordered with `seal`, is shown in
+[type definitions](type-definitions.md#transfer-lists).
+
+### Opting in to default `move`, `last`, and `deep`
+
+A structure holding a `move`-only member does not get a `move` automatically:
+
+```zax
+MyFolder :: type transfer move {
+  file : MyOwnedFile
+  name : String
+
+  +++ final : ()(source : MyFolder mutable writable move &) = default
+  // file moves with MyOwnedFile's move; name moves with String's move
+}
+```
+
+Without that declaration, `MyFolder` could not be transferred at all: its
+generated `copy` is unavailable because `MyOwnedFile` has no `copy`, and no `move`
+exists.
+
+The compiler generates only `copy` automatically. What a value should leave
+behind after `move` or `last` can depend on what the value means, not only on
+how it is stored. An `Integer` that counts packets still in flight, for
+example, may need different handling than an ordinary number. So a type must
+ask for the member-by-member version explicitly, with `= default`:
+
+- **`move`** moves each member with its own `move`, falling back to `copy` for
+  a member without one.
+- **`last`** works the same way with `last`, falling back through `move` to
+  `copy`.
+- **`deep`** gives each member a `deep` copy, with no fallback.
+
+`= default` builds the operation from the same operation on every member. If
+any member has no operation for that stance, the `= default` declaration is an
+error. The basic value types (the integer types, fixed-point and
+floating-point numbers, `Boolean`, characters, and enums) all have `deep`,
+which does the same as their `copy`, so a type built from them, and from
+other types with `deep`, can declare its `deep` constructor `= default`.
+Pointers have no `deep`, so a type with a pointer member cannot. Neither can
+a type holding an identity whose `transfer` list leaves out `deep`, which is
+how a handle ID stored as a number avoids being deep-copied by accident; see
+[deep](transfer-stances.md#deep). A generated
+`copy` that you did not ask for is different: a member that blocks it is
+reported only where something tries to copy.
+
+### Generated `copy` construction and assignment
+
+The compiler generates `copy` as a fixed set of ordinary declarations, one
+for each kind of source the type's values can come from. You can read,
+replace, or forbid each one like a declaration you wrote; there is no single
+hidden `copy` declaration that works for every kind of source.
+
+A reference parameter declared `mutable` accepts only mutable values, and one
+declared `immutable` accepts only immutable values, so a mutable source and an
+immutable source need separate declarations. Likewise a source in a `final`
+place and one in a `varying` place. `readonly` on the source also accepts a
+writable path, because `readonly` only limits what this access may do.
+
+For a type whose mutable and immutable values share one representation, the
+compiler generates these eight declarations when they are used:
+
+| Generated operation | Source parameter | What it builds or assigns |
+| --- | --- | --- |
+| `copy` constructor | `mutable readonly final copy &` | a new value |
+| `copy` constructor | `mutable readonly varying copy &` | a new value |
+| `copy` constructor | `immutable readonly final copy &` | a new value |
+| `copy` constructor | `immutable readonly varying copy &` | a new value |
+| `=` | `mutable readonly final copy &` | a `mutable writable varying` destination |
+| `=` | `mutable readonly varying copy &` | a `mutable writable varying` destination |
+| `=` | `immutable readonly final copy &` | a `mutable writable varying` destination |
+| `=` | `immutable readonly varying copy &` | a `mutable writable varying` destination |
+
+A constructor makes a new value, and whether that value is mutable is decided
+by the variable it initializes, so constructors do not multiply by
+destination. The generated `=` replaces the destination's whole value, so the
+destination must be mutable, writable, and in a `varying` place; an immutable
+value cannot be assigned with `=`.
+
+Two of the eight, written out:
 
 ```zax
 +++ final : ()(
-  : MyValue mutable readonly final & copy
+  rhs [<label=incidental>] : MyValue mutable readonly final copy &
 ) = default
 
-+++ final : ()(
-  : MyValue mutable readonly varying & copy
-) = default
-```
-
-The source parameter is compiler-anonymous. Construction has no receiver stance
-because no destination lifetime exists yet.
-
-A corresponding immutable value shape may receive immutable source constructor
-variants. Ordinarily `mutable` and `immutable` qualify the same representation. Future
-mutability-indexed type-family design may instead permit independently defined
-shapes; each such concrete shape still receives only its appropriate
-constructors.
-
-Canonical same-type `=` treats the destination as a complete value. Its receiver
-place must therefore be `varying`: that place permits the complete value to be
-assigned as a unit. For a mutable varying receiver, the compiler conceptually
-supplies:
-
-```zax
 operator binary '=' final : (
-  : MyValue mutable readonly varying & copy
+  result self # [<label=incidental>] : MyValue &
 )(
-  : MyValue mutable readonly final & copy
-) mutable writable varying = default
-
-operator binary '=' final : (
-  : MyValue mutable readonly varying & copy
-)(
-  : MyValue mutable readonly varying & copy
+  rhs [<label=incidental>] : MyValue mutable readonly varying copy &
 ) mutable writable varying = default
 ```
 
-The result and source slots are compiler-anonymous. The language-defined body
-returns readonly `copy` access to the assignment receiver `_`, permitting
-right-associated assignment:
+The parameter and result are named `rhs` and `result`, and marked
+`[<label=incidental>]`, so their names never route arguments. When you write a
+declaration to replace a generated one, only the types, qualifiers, and stances
+must match; your parameter names do not matter.
+
+Generated operations never declare a receiver stance. What that means for a
+constructor you declare with one is explained in
+[receiver stances and generated constructors](#receiver-stances-and-generated-constructors).
+
+Leaving `copy` out of the type's `transfer` list removes all eight. Writing
+`= forbidden` on one exact signature removes only that one. You can also
+forbid a version of `=` with a particular receiver stance. The compiler never
+generates one, so forbidding it makes calls that would choose it an error:
 
 ```zax
-first = second = third
+operator binary '=' final : (
+  result self # [<label=incidental>] : MyValue &
+)(
+  rhs [<label=incidental>] : MyValue mutable readonly varying copy &
+) mutable writable varying last = forbidden
+
+(target as last) = source   // error: the forbidden last version is the exact match, so it is chosen
+target = source             // fine: no stance written counts as copy, and a copy call
+                            // can't use a last version, so the generated = runs
 ```
 
-The `final`-source and `varying`-source forms are different declarations.
+The generated `=` declares no receiver stance, so it could also serve a call
+written `as last`. The forbidden version is chosen only because it is the exact
+match.
 
-A `final` receiver promises that its place continues to hold the same value
-lifetime. It may still mutate the contents of a mutable value through eligible
-member functions, member assignments, or a domain-specific in-lifetime `=`, but
-the current generated whole-value assignment family remains unavailable:
+If a type's immutable form has its own separate representation, the compiler
+generates nothing between the two forms; each form gets only its own
+constructors. Separate representations are future design.
+
+The generated body of `=` returns the assignment's receiver `_` as a
+[`self` result](function-invocation.md#receiver-origin-self-results). The
+`#` on that result means the caller may ignore it, so `a = b` can be written on
+its own without using the result. The result is the destination exactly as
+the caller wrote it, including any stance written on it, and the
+destination's declared stance and qualifiers still apply. A chain of
+assignments therefore behaves like writing the destination again:
+
+```zax
+first = second = third                 // like second = third; first = second
+(first = second).describe()            // fine: describe runs on first
+
+restricted : MyValue move
+// each line below is a separate alternative
+first = restricted = third             // error: like first = restricted, which copies
+first = (restricted = third) as move   // fine: restricted is written with move, as its
+                                       // declaration requires
+```
+
+In the last line, `first`'s assignment receives `restricted` with `move`. The
+compiler generates only `copy` assignments, so unless `MyValue` declares an
+assignment that takes a `move` source, the `copy` assignment runs and
+`restricted` is unchanged. `first = (restricted as move) = third` means the
+same, because the stance written on the destination is carried by the result;
+the form with the stance after the parentheses reads more clearly.
+
+An `=` you write yourself declares its own result, and the ordinary rules
+apply. A by-value result is a new value. A reference result follows its own
+declared stance and lifetime. Declaring `result self # : MyValue &` makes it
+chain like the generated form; without the `#`, every caller would have to
+use the result, so `a = b` on its own would be an error.
+
+When your `=` declares no receiver stance, `_` is a `loan` inside it. Returning
+`_` through a `copy &` reference result is then an error, because the caller
+could copy a value the `=` was only lent.
+
+Assigning from a source in a `final` place and from a source in a `varying`
+place are two different declarations.
+
+A `final` place always holds the same value; it is never replaced by a new
+one. You can still change the contents of a mutable value in a `final` place,
+through its member functions, by assigning to its members, or through an `=`
+the type defines for that purpose. The generated whole-value assignment,
+however, is not available:
 
 ```zax
 stable final : MyValue mutable final
 
-stable.member = replacement // may mutate the current value
+stable.member = replacement // fine: mutates the current value in place
+stable = anotherValue       // error: whole-value assignment needs a varying place
 stable .= anotherValue      // error: complete reconstruction needs a varying place
 ```
 
 A domain-specific `=` may explicitly accept a `final` receiver when it defines
 coherent in-lifetime behavior rather than replacing the complete value.
 
-An immutable value cannot use an ordinary `=` body to mutate its contents.
-When its place is varying and the path has writable replacement authority,
-protected `.=` can instead end the complete resident lifetime and establish a
-successor. Mutable values may also choose `.=` when explicit lifetime renewal is
-intended.
+An immutable value cannot use an ordinary `=` body to change its contents.
+When its place is `varying` and the path is `writable`, `.=` can instead end
+the old value and build a new one in the same place. A mutable value may also
+use `.=` when the code wants a completely new value rather than a changed one.
 
-One concrete value shape is `mutable` or `immutable`, never both. There is no
-runtime branch over mutability or place stance inside one generated declaration.
+One value is either `mutable` or `immutable`, never both. A generated
+declaration never decides at run time whether a value is mutable or whether
+its place is `final` or `varying`.
 An independently defined immutable shape receives constructors but no ordinary
 mutating assignment.
 
@@ -1078,6 +1425,365 @@ Generation is suppressed or replaced only by the exact generated shape. A
 nearly matching programmer declaration may coexist with the generated
 declaration and produce demand-time ambiguity. Diagnostics should show the exact
 generated signature and the mismatching layer.
+
+### Constructor receiver stances
+
+A function called on an existing value can declare a receiver stance, as
+[receivers](transfer-stances.md#receivers) explains. A constructor's receiver
+is the value it is building. **The stance declared on the new value is the
+receiver stance given to its constructor:**
+
+```zax
+pinned : MyValue loan = source   // the constructor runs with receiver stance loan
+plain : MyValue = source         // receiver stance copy: an unmarked value is copy
+owned : MyValue move = source    // receiver stance move
+ending : MyValue last = source   // receiver stance last
+```
+
+No `as` is written for the receiver. On an ordinary function call, the receiver
+is an existing variable that the call might empty or finish, so the caller
+writes `as` where a reader can see what happens to it. A constructor builds a
+brand-new variable instead, so its declaration is the only place to write its
+stance. The source is an existing value, so its stance is still written on it:
+
+```zax
+fresh : MyBuffer last = source as copy
+// receiver stance last: from fresh's declaration
+// source stance copy: written on source, which is an existing value being used
+```
+
+#### What a constructor's receiver stance requires
+
+A constructor may declare a receiver stance after its inputs. That stance is a
+requirement on the value it builds: the constructor may build only values
+from which nothing more will ever be built than the stance allows. A receiver
+stance of `move` therefore needs a value that will never be copied. A receiver
+stance of `loan`, or none, places no requirement on the new value; it does not
+demand that the new value be pinned.
+Here the constructor copies from `source` into a value that can never be
+copied again:
+
+```zax
+MyBuffer :: type transfer copy move {
+  bytes : Byte[0..]
+
+  +++ final : ()(source : MyBuffer readonly copy &) move = {
+    // copies into a value that may only be moved from, never copied
+  }
+}
+```
+
+The new value's declared stance decides which constructors may build it:
+
+| The new value is declared | Constructors that may build it, by their receiver stance |
+| --- | --- |
+| `value : MyValue loan` | any |
+| `value : MyValue copy` | none (or `loan`), `copy` |
+| `value : MyValue move` | none (or `loan`), `copy`, `move` |
+| `value : MyValue last` | none (or `loan`), `copy`, `move`, `last` |
+| `value : MyValue deep` | none (or `loan`), `copy`, `deep` |
+
+The source is chosen separately, by the stance written on it. The new value
+always keeps the stance it was declared with; the table only says which
+constructors may build it. A constructor with receiver stance `move` needs a
+value that will never be copied. A value declared `move` or `last` keeps that
+promise, and so does a pinned `loan` value, from which nothing at all is ever
+built. A value declared `copy` would break it.
+
+Two consequences follow:
+
+- **A `loan` value meets every constructor's requirement**, because nothing is
+  ever built from it. Selection still decides which constructor runs, so a
+  forbidden one can still be chosen for it, as
+  [choosing a constructor](#choosing-a-constructor) shows.
+- **A `copy` receiver stance adds no requirement**, because `copy` allows
+  every stance.
+
+Writing no receiver stance and writing `loan` declare the same constructor, so
+declaring both is a duplicate. Writing `loan` on a constructor therefore does
+not limit it to pinned values; a type that allows only pinned values does so
+by forbidding the other receiver stances, as
+[choosing a constructor](#choosing-a-constructor) shows.
+
+#### Receiver stances and generated constructors
+
+Generated constructors declare no receiver stance. A receiver stance is part of
+a constructor's shape:
+
+| You declare | Effect on the generated shape |
+| --- | --- |
+| Exactly a generated shape: the same source, qualifiers, and stance, with no receiver stance or `loan` | Replaces it: your body, `= default`, `= existing`, or `= forbidden` |
+| The same shape plus a receiver stance other than `loan` | Nothing: both exist and compete in selection |
+| A different source, qualifiers, or stance | Nothing: both exist; an unresolved conflict at a use asks you to resolve it |
+
+With `MyBuffer` above:
+
+```zax
+source : MyBuffer
+a : MyBuffer = source        // a copy value: the declared constructor can't build it,
+                             // so the generated copy constructor runs
+b : MyBuffer move = source   // a move value: both may build it; the declared one is exact
+                             // on the receiver, so it wins
+```
+
+A forbidden shape with a receiver stance does not suppress the generated
+constructor. It is chosen, and fails, exactly where it is the better match:
+
+```zax
+MyRecord :: type transfer copy {
+  +++ final : ()(source : MyRecord readonly copy &) move = forbidden
+  // copying into a move value is an error; ordinary copies still use the generated constructor
+}
+
+c : MyRecord = record          // fine: the generated copy constructor
+d : MyRecord move = record     // error: the forbidden shape is exact on the receiver and wins
+```
+
+#### Choosing a constructor
+
+Building a value from a source of the same type chooses a constructor by two
+inputs:
+
+| What is declared or written | Chooses the constructor's |
+| --- | --- |
+| The stance written on the source (at least the parameter's `via`, for a by-value parameter) | Source stance, with the usual fallback |
+| The new value's declared stance | Receiver stance, by the table above |
+
+The receiver competes on equal terms with the source, as every input does in
+[function invocation](function-invocation.md). The compiler:
+
+1. leaves out every constructor whose source can't accept the stance written
+   on the source;
+2. keeps every constructor whose receiver stance can't build the new value,
+   counting it as the worst possible match on the receiver; if such a
+   constructor is chosen, the line is an error;
+3. chooses a candidate only if it is at least as good as every other on every
+   input, and better on at least one;
+4. otherwise reports the call as ambiguous.
+
+Step 2 is what keeps a constructor that exists, but can't build this value,
+from being skipped in favor of a weaker one. Without it, writing `as last`
+could quietly run a `copy` constructor instead of reporting that the `last`
+constructor refuses the destination.
+
+On the receiver, an exact match is best. Otherwise a receiver stance closer to
+the new value's declared stance, along `loan`, `copy`, `move`, `last`, is
+better. `deep` is not on that line: a `deep` receiver stance is the exact match
+for a value declared `deep` and can't build any other value. No input takes
+priority over another, so two candidates that are each better on a different
+input make the call ambiguous:
+
+```zax
+MyValue :: type transfer copy move {
+  +++ final : ()(source : MyValue mutable writable move &) = {
+  }
+  // A: exact source for as move; no receiver stance
+
+  +++ final : ()(source : MyValue readonly copy &) move = {
+  }
+  // B: source reached only by fallback; exact receiver stance for a move value
+}
+
+v : MyValue move = other as move   // error: ambiguous; A is better on the source, B on the receiver
+```
+
+A fixed priority for either input would silently run a constructor the type's
+author may not have intended. The fix is a candidate that is exact on both
+inputs, which then wins:
+
+```zax
+  +++ final : ()(source : MyValue mutable writable move &) move = {
+  }
+  // with this added, v : MyValue move = other as move uses it
+```
+
+The same tie is still an error when one of the tied candidates is forbidden.
+If B above were `= forbidden`, the compiler would not pick A merely because B
+is forbidden, so the author learns that the two declarations overlap.
+
+A forbidden candidate also catches every destination for which it is the
+closest match. Here the forbidden `move` receiver constructor is closer to a
+`last` value than the constructor with no receiver stance:
+
+```zax
+MyValue :: type transfer copy move last {
+  +++ final : ()(source : MyValue readonly copy &) = {
+  }
+  // no receiver stance
+
+  +++ final : ()(source : MyValue readonly copy &) move = forbidden
+}
+
+a : MyValue last = other   // error: both may build a last value; the forbidden one is closer
+                           // to last than no receiver stance, so it is chosen
+b : MyValue = other        // fine: the move receiver constructor can't build a copy value,
+                           // so it is the worse receiver match, and the one with no
+                           // receiver stance wins
+c : MyValue loan = other   // fine: no receiver stance is the exact match for loan
+```
+
+If the constructor with no receiver stance were the forbidden one instead, `c`
+would be the error, because that constructor is the exact match for a `loan`
+value.
+
+To forbid `move` values while letting `last` values be built normally, add an
+exact match for `last`. It then wins instead of the forbidden constructor:
+
+```zax
+  +++ final : ()(source : MyValue readonly copy &) last = default
+  // a last value is built member by member, like an ordinary copy
+```
+
+With that added, `a : MyValue last = other` works, and only values declared
+`move` reach the forbidden constructor.
+
+The same closeness lets a type allow only pinned values. It keeps the generated
+constructor, which is the exact match for `loan`, and forbids a `copy` receiver
+stance, which is closer than no receiver stance to `copy`, `move`, and `last`
+values:
+
+```zax
+MyDevice :: type transfer copy {
+  +++ final : ()(source : MyDevice readonly copy &) copy = forbidden
+  // loan values still use the generated constructor; copy, move, and last values reach this one
+}
+
+pinned : MyDevice loan = original   // fine: no receiver stance is the exact match for loan
+plain : MyDevice = original         // error: the forbidden copy version is the exact match
+owned : MyDevice move = original    // error: copy is closer to move than no receiver stance
+```
+
+A type that also lists `deep` forbids a `deep` receiver stance the same way.
+
+This is how built-in raw pointers keep an allocation out of a borrowing
+pointer: the constructor that takes over an allocation declares a `move`
+receiver stance, so it can't build a `copy` or `loan` pointer, and the line is
+an error rather than falling back to copying the address. The separate rule
+that a borrowing raw pointer can't be written `as last` is explained in
+[owning raw pointers](pointers-and-arenas.md#owning-raw-pointers).
+
+#### Building a value declared `deep` from an ordinary copy
+
+A value's declared stance governs what is built from it later, not how it was
+built. So `shared : MyArchive deep = original` is written as a copy. The type
+decides what happens, through two kinds of `deep` constructor:
+
+- a constructor with a `deep` **source** (`source : MyArchive readonly deep &`)
+  runs when the initializer writes `as deep`;
+- a constructor with a `deep` **receiver stance**
+  (`(source : MyArchive readonly copy &) deep`) runs when a value declared
+  `deep` is built from an ordinary copy.
+
+```zax
+MyArchive :: type transfer copy deep {
+  history : MyHistory * strong
+
+  +++ final : ()(source : MyArchive readonly copy &) = {
+    // ordinary copy: shares history
+  }
+
+  +++ final : ()(source : MyArchive readonly deep &) = {
+    // runs for as deep
+  }
+
+  +++ final : ()(source : MyArchive readonly copy &) deep = {
+    // runs when a deep value is built from a copy: makes its own history
+  }
+}
+
+shared : MyArchive deep = original
+// written as copy. The first and third constructors are both exact on the source,
+// and the third is also exact on the receiver, so it wins: shared is independent
+
+independent : MyArchive deep = original as deep   // the deep source constructor runs
+```
+
+Without the third constructor, `shared : MyArchive deep = original` is not an
+error. The ordinary copy constructor declares no receiver stance, so it may
+build a value declared `deep`, and `shared` then shares `history` with
+`original`. That is the type author's choice, and the compiler gives no
+warning for it.
+
+#### Temporaries
+
+A temporary used as the source for a new value is treated as written
+`as last`, as [temporaries](transfer-stances.md#temporaries) explains, and the
+new value's declared stance is the receiver stance. Building the new value
+directly in place, which skips running the chosen constructor, never skips
+choosing it. The choice must still succeed:
+
+```zax
+MyToken :: type transfer copy last {
+  +++ final : ()(source : MyToken mutable writable last &) move = {
+    // takes the token over; the new value must never be copied
+  }
+}
+
+makeToken final : (result : MyToken)() = {
+}
+
+kept : MyToken move = makeToken()   // fine: the last constructor can build a move value;
+                                    // building in place may skip running it
+loose : MyToken = makeToken()       // error: the last constructor is better on the source and
+                                    // the generated copy constructor on the receiver, so the
+                                    // call is ambiguous; the message names the last constructor,
+                                    // which can't build a copy value
+```
+
+The error stands even though building in place would not have run either
+constructor. Without this rule, building in place would let a temporary bypass
+a constructor's requirement.
+
+### Lifecycle sources are never transferred whole
+
+A constructor, assignment, or replacement that builds a value from another
+value of the same type works on that source one member at a time:
+
+```zax
+MyRecord :: type transfer copy move {
+  label : Label
+  count : Integer
+
+  +++ final : ()(source : MyRecord readonly copy &) = {
+    _.label .= source.label             // fine: copies a member
+    _.count .= source.count
+    whole : MyRecord = source           // error: would copy the whole source,
+                                        // which calls this constructor again
+  }
+
+  +++ final : ()(source : MyRecord mutable writable move &) = {
+    _.label .= source.label as move     // fine: takes a member
+    _.count .= source.count             // copies: Integer has nothing to take
+    whole : MyRecord = source as move   // error: the whole source is never transferred
+                                        // here; as move would run this constructor again
+  }
+}
+```
+
+The source's stance (`copy &`, `deep &`, `move &`, or `last &`) says which
+operation this is: `copy &` declares the `copy` constructor, which runs when a
+value is copied, and `move &` declares the `move` constructor, which runs for
+`as move`. It does not let the operation transfer the whole source:
+
+| Source declared | Whole source | Members without their own stance |
+| --- | --- | --- |
+| `copy &` | never transferred | `copy` |
+| `deep &` | never transferred | `deep` |
+| `move &`, `last &` | never transferred | `copy` by default; write `as move` or `as last` to take |
+
+The table is about what a hand-written body gets when it writes no stance.
+Generated and `= default` operations write the operation's own stance for
+each member instead: a defaulted `move` constructor moves each member, and a
+defaulted `last` constructor takes each member with `last`.
+
+When a constructor, assignment, or replacement has a same-type value as its
+only input, declaring that input `loan &` is an error. Such a constructor
+would just be the `copy` constructor under another name, and if it were used for
+`as deep` it would quietly produce a copy that is not independent. Any other
+parameter of a constructor, assignment, or replacement is an ordinary
+parameter. When the operation only reads it, declare it `loan &`: for example,
+the file to reopen in a constructor, the template a replacement reads, or the
+settings an assignment applies.
 
 ## Reconstructive replacement
 
@@ -1296,6 +2002,84 @@ value for every required member and exactly one disposition for every resource
 the transition ceased to retain. A carried resource counts as transferred into
 the successor member, not left undispositioned.
 
+A replacement constructor is also how a type can keep an expensive resource
+when a value is reused. After `as move`, the value is still fully usable, so
+replacing it can reuse whatever the `move` left behind:
+
+```zax
+DatabaseCommand :: type transfer copy move last {
+  connection : PrivateConnection
+  query : Query
+  results : ResultSet
+
+  +++ final : ()(source : DatabaseCommand mutable writable move &) = {
+    // takes source.results and copies source.query; opens a connection of
+    // its own, so source keeps its connection and stays fully usable
+  }
+
+  +++ final : ()(source : DatabaseCommand mutable writable last &) = {
+    // takes source.results and source.connection; source only needs to
+    // survive destruction or replacement
+  }
+
+  +++ replacement final : ()(nextQuery : Query) = {
+    if _.connection.wasTaken() {
+      _.connection .= PrivateConnection.open()
+    } else {
+      _.connection.resetSession()
+    }
+    _.query .= nextQuery as last   // the last use of nextQuery
+  }
+}
+
+runBatch final : ()(queries : Query copy[]) = {
+  command : DatabaseCommand
+  command.prepare(queries[0])
+  submit(command as move)        // the move constructor runs: results move out; the connection stays
+  command .= [{ queries[1] }]    // the replacement constructor reuses the connection
+  submit(command as last)        // the last constructor runs: it takes the connection too
+}
+// submit takes a DatabaseCommand by value
+```
+
+**A replacement constructor must cope with every state the destructor copes
+with**, including whatever the type's `last` leaves behind. After `as last`,
+`.=` runs the replacement constructor as usual, and the old value may be
+missing a resource that `last` took.
+
+How the type tells whether a resource is still there is up to its author:
+`wasTaken()` above is the author's own method. Using a variable after
+`as last` normally needs an
+[`intent<terminal-source-reuse>`](intent-acknowledgements.md#terminal-source-reuse)
+acknowledgement, but the type's own replacement constructor and destructor can
+call such methods without it, even when the value is in the state `last` left. A type can instead hold the resource through something that can be
+empty, and test whether it is empty:
+
+```zax
+DatabaseCommand :: type transfer copy move last {
+  connection : PrivateConnection * unique
+  query : Query
+  results : ResultSet
+
+  // move and last constructors as in the previous example
+
+  +++ replacement final : ()(nextQuery : Query) = {
+    if _.connection {          // does the pointer still hold a connection? safe to ask
+                               // even after last took it
+      _.connection.resetSession()
+    } else {
+      _.connection = @
+    }
+    _.query .= nextQuery as last   // the last use of nextQuery
+  }
+}
+```
+
+A type whose methods all assume the resource is present can keep that empty
+state hidden: only its destructor and replacement constructor ever check for
+it. What `move` and `last` leave behind is explained in
+[transfer stances](transfer-stances.md).
+
 ### Replacement constructors have no results
 
 A replacement constructor declares no results, exactly like an ordinary
@@ -1359,8 +2143,7 @@ tree matching and the
 protected integer compounds.
 
 When an actual use exposes an existing-versus-generated choice, the programmer
-resolves the demanded shape with a body, `existing`, `default`, `forbidden`, or a
-bodyless declaration.
+resolves the demanded shape with a body, `existing`, `default`, or `forbidden`.
 
 Construction and replacement may be controlled independently:
 
@@ -1388,13 +2171,13 @@ Document :: type {
   text : String
 
   +++ replacement final : ()(
-    source : String readonly &
+    source : String readonly copy &
   ) = {
-    _.text = source
+    _.text = source   // copies through source, so source declares copy &
   }
 
   stringViewFrom final :
-    (result : String readonly &)() = {
+    (result : String readonly loan &)() = {
     return _.text
   }
 }
@@ -1421,12 +2204,13 @@ Safe cases may include:
 - a lifetime policy that proves nonconflicting access.
 
 The compiler diagnoses conflicts required by the applicable language contract.
-A future narrow unsafe permission may allow a use whose safety the compiler
-cannot prove. The permission belongs at the risky operation, not on every `&`
-declaration.
+Where it cannot prove that a possible alias is harmless, a
+`safe<replacement-alias>` claim may vouch for the use. The claim belongs at the
+risky operation, not on every `&` declaration.
 
-Complete reference origin, fixed place binding, and the unsafe successor-member
-boundary are defined by
+Complete reference origin, fixed place binding, and the
+`intent<reference-tracks-replacement>` acknowledgement for a reference that
+deliberately observes the new member are defined by
 [lifetimes and references](lifetimes-and-references.md#direct-member-references-cross-a-renewal-boundary).
 
 ### Raw pointers
@@ -1439,10 +2223,12 @@ Same-storage replacement does not categorically invalidate every raw pointer.
 - Reusing an address does not by itself decide whether the intended pointee
   survives.
 
-Raw pointers carry no ownership or intrinsic lifetime guarantee. A use is safe
-when analysis proves its required origin and lifetime facts; otherwise it needs
-narrow unsafe responsibility. Managed ownership, including interior pointers to
-direct members, is defined by
+A borrowing raw pointer (`*`, `* copy`, or `* loan`) carries no ownership. A
+tracked use is safe when analysis proves its required origin and lifetime
+facts; otherwise it needs a narrow `safe<...>` claim, or the pointer must be
+an untracked `* unsafe`. Owning raw
+pointers (`* move` or `* last`) and managed ownership, including interior
+pointers to direct members, are defined by
 [pointers and arenas](pointers-and-arenas.md).
 
 ### Representation boundary
@@ -1559,8 +2345,8 @@ if ?optional
 ```
 
 The selected construction must make an independent snapshot, consume the alias
-before renewal, deliberately support the relationship, or use the applicable
-`replacement-alias` unsafe responsibility.
+before renewal, deliberately support the relationship, or vouch for it with a
+`safe<replacement-alias>` claim.
 
 A panic leaves the same contained-reconstruction operation blocked. It does not
 publish a partial payload, restore the old payload, or continue ordinary
@@ -1617,10 +2403,63 @@ constructor-body `+++` calls.
 An explicit `_.member.---()` call may run in any destructor-body control-flow
 order and suppresses the ordinary generated destructor call for that member
 lifetime. The compiler tracks which member lifetimes remain live at every normal
-destructor exit.
+destructor exit, and destroys the ones still alive.
 
-Destruction receives terminal mutable and writable authority. It may dismantle
-resources but cannot create an access path valid beyond the enclosing lifetime.
+The analysis uses no runtime flags, so when the compiler cannot tell on every
+path whether a member was destroyed, it cannot safely insert its own
+destruction and reports an error:
+
+```zax
+--- final : ()() = {
+  if _.pooled {
+    pool.returnSlot(_.slot)
+    _.buffer.---()                     // destroyed on this path
+  }
+  if !_.pooled {
+    flush(_.buffer)
+    _.buffer.---()                     // and on this one
+  }
+}                                      // error: the compiler can't tell that every path destroyed buffer
+```
+
+Writing `if … else` lets the compiler see that every path ends `buffer`. When
+the paths cannot be restructured, a `safe<destruction-path-complete>` claim
+around the second `if` vouches that every path has ended the member. In the
+same way, two destructions the compiler thinks could both run are an error
+unless restructured, for example with `else if`, or wrapped in
+`safe<destruction-at-most-once>{...}`:
+
+```zax
+--- final : ()() = {
+  if isPrimary(_) { _.buffer.---() }
+  if isMirror(_)  { _.buffer.---() }   // error: buffer may be destroyed twice
+}
+```
+
+When opaque code ends a member, such as a foreign library releasing a handle,
+`unsafe<manual-member-destruction>{...}` marks the call and stops the
+compiler from destroying the member again:
+
+```zax
+--- final : ()() = {
+  unsafe<manual-member-destruction>{
+    foreignRelease(_.handle)           // the library ends handle
+  }
+}
+```
+
+Finishing a member with `as last` needs no such marker: the member stays
+alive in its finished state, and its destructor still runs at exit.
+
+A destructor may change and take apart the value it is destroying, even one
+declared `immutable` or reached through a `readonly` path, but it cannot hand
+out a reference that outlives the value.
+
+A destructor runs on every value, including one whose resources a `last`
+transfer took. Checking whether a resource is still present needs no
+`intent<terminal-source-reuse>` acknowledgement inside the destructor; see
+[custom replacement](#custom-replacement) for the matching obligation on a
+replacement constructor.
 
 The ordinary pre-unary `dispose` phrase used by
 [Zax `using`](using.md#structural-disposal) is not
@@ -1644,10 +2483,22 @@ A destructor may reconstruct a member:
 The two member destructor calls end two different lifetimes. Lifecycle analysis
 should distinguish them rather than report double destruction of one lifetime.
 
-Advanced terminal code may need a narrow future unsafe permission when required
-analysis cannot prove its lifecycle behavior. Generated destruction suppression
-depends on tracked member state at normal exit, not merely on the presence of a
-`---` token.
+When the sequence happens somewhere analysis cannot follow, such as a helper
+that rebuilds, uses, and destroys the member again, a
+`safe<terminal-reconstruction>` claim vouches that the member ends exactly
+once more:
+
+```zax
+--- final : ()() = {
+  _.conn.---()
+  safe<terminal-reconstruction>{
+    reopenFlushAndClose(_)             // you vouch: rebuilds conn, flushes it, destroys it again
+  }
+}
+```
+
+Generated destruction suppression depends on tracked member state at normal
+exit, not merely on the presence of a `---` token.
 
 The exact severity of optional diagnostics and any runtime debugging checks
 remain future safety and tooling work.
@@ -1683,8 +2534,8 @@ automatically. A partial's `---` also runs automatically. The sequence for one
 Destruction mirrors it: the `---` body runs, then each partial's storage is
 destroyed in reverse, then the type's members.
 
-Generated copy and assignment include partial storage. A hand-written copy
-constructor or `=` cannot name it, so partial storage takes part only when the
+Generated `copy` construction and assignment include partial storage. A
+hand-written `copy` constructor or `=` cannot name it, so partial storage takes part only when the
 body calls a hook that partials fulfill.
 
 During every replacement of the type, including the
@@ -1936,7 +2787,7 @@ filled this way, wrap it in a type whose constructor makes the assertion, as
 shown in
 [Zax declarations and bindings](declarations-and-bindings.md#low-level-initialization-belongs-in-a-constructor).
 
-## Incomplete current instances and unsafe controls
+## Incomplete current instances and safety claims
 
 A helper may receive the current instance while construction is incomplete:
 
@@ -1948,8 +2799,8 @@ A helper may receive the current instance while construction is incomplete:
 ```
 
 The compiler may permit the call when it proves that the helper uses only live
-members and completes a valid state. Otherwise a future narrow unsafe
-partial-instance permission is required.
+members and completes a valid state. Otherwise a
+`safe<partial-instance-access>` claim is required.
 
 The current instance retains its actual immutable qualification while
 construction authority permits establishment of its state. An
@@ -1966,28 +2817,34 @@ Publishing an incomplete current instance is a stronger operation:
 ```
 
 Publication may retain a reference, notify subscribers, or reenter through
-another path. Permission for bounded helper access does not imply permission for
-escape.
+another path. A claim for bounded helper access does not cover escape, which
+needs its own `safe<partial-instance-escape>` claim.
 
 Construction performed by an opaque operation uses `opaque-construction`, as
-described above. The language needs distinct future unsafe controls for:
+described above. The other lifecycle categories are:
 
-- manual member destruction hidden from analysis;
-- destruction that analysis cannot prove occurs on every path;
-- apparently overlapping destruction calls known to be mutually exclusive;
-- bounded partial-instance access;
-- partial-instance escape or publication;
-- unresolved replacement aliasing; and
-- terminal member reconstruction.
+| Situation | Marker |
+| --- | --- |
+| Opaque code ends a member | `unsafe<manual-member-destruction>` |
+| Analysis cannot prove destruction on every path | `safe<destruction-path-complete>` |
+| Apparently overlapping destruction calls are mutually exclusive | `safe<destruction-at-most-once>` |
+| Bounded access to an incomplete instance | `safe<partial-instance-access>` |
+| Escape or publication of an incomplete instance | `safe<partial-instance-escape>` |
+| Unresolved replacement aliasing | `safe<replacement-alias>` |
+| A member rebuilt during destruction | `safe<terminal-reconstruction>` |
 
-Construction has no such override. When the compiler cannot tell whether a
-place has been constructed, the code must be restructured so that it can.
+[Safety and analysis](safety-and-analysis.md#when-each-category-arises) shows
+an example of each.
 
-The final source syntax, analysis provenance, and contract-version behavior
-remain future analysis-control work. The general distinction among proof,
-unsafe assertion, unsafe permission, and no valid interpretation is defined by
-[safety and analysis](safety-and-analysis.md). No broad unsafe marker can make a
-known-ended lifetime valid again.
+Apart from `opaque-construction`, construction has no claim. When the compiler
+cannot tell whether a place has been constructed, the code must be
+restructured so that it can.
+
+Analysis provenance and contract-version behavior remain future
+analysis-control work. The general distinction among proof, `safe<...>`
+claims, `unsafe` operations, and no valid interpretation is defined by
+[safety and analysis](safety-and-analysis.md#vouching-for-safety-safe). No
+marker can make a known-ended lifetime valid again.
 
 ## Panic and allocation boundaries
 
@@ -2022,11 +2879,14 @@ future async, lifetime, and concurrency work.
 ## Identity admission boundary
 
 By-value identity admission requests a new value. It requires an applicable
-`copy`, `move`, consuming/`last` transfer, direct construction, or another declared
+`copy`, `move`, `last`, or `deep` operation, direct construction, or another declared
 way to establish the identity's underlying stored value.
 
 Identity syntax does not manufacture copyability. When no applicable
-construction or transfer exists, by-value admission is unavailable.
+construction or transfer exists, by-value admission is unavailable. An identity
+may also declare its own transfer list, which governs construction from its
+representation; see
+[transfer lists on identities](identity-types.md#transfer-lists-on-identities).
 
 A same-storage identity reference would instead view existing storage and create
 no independent value lifetime. Its representation-cast, qualification, alias,
@@ -2060,7 +2920,7 @@ Programmers must be able to discover:
 - post operations run on `next` and normal completion but skipped on `break`,
   `continue`, and `return`;
 - allocator retention and deallocation behavior;
-- static-analysis and unsafe-override boundaries; and
+- static-analysis boundaries and the claims that cover them; and
 - synchronization or async machinery when future facilities use them.
 
 ## Diagnostics
@@ -2076,7 +2936,24 @@ Diagnostics should distinguish:
 - label-versus-declaration intent that is unclear;
 - equal viable overloads;
 - unresolved existing-versus-generated behavior at an actual use;
-- use of a `forbidden` operation;
+- a lifecycle or operator declaration with no body, `= default`,
+  `= existing`, or `= forbidden`;
+- use of a `forbidden` operation, including one chosen because it is the
+  closest receiver-stance match, and fallback that stopped at a forbidden
+  operation;
+- a call that is ambiguous between a forbidden candidate and another
+  candidate, naming both;
+- an operation declared, in the type's body or a partial, for a stance missing
+  from the type's transfer list, including `= forbidden`, with a message
+  explaining that the stance doesn't exist and fallback already applies; or a
+  transfer list out of the order `copy move last deep`;
+- use of a generated operation that is listed but cannot exist, naming the
+  member that blocks it;
+- a constructor whose receiver stance can't build the destination's declared
+  stance, including when the destination is built in place from a temporary;
+- a constructor declared both with no receiver stance and with `loan`;
+- a constructor, assignment, or replacement whose same-type source is declared
+  `loan &`, or whose body transfers its whole source;
 - a member that cannot initialize automatically;
 - ordinary `=` on a member whose type cannot be default-constructed, where
   `.=` would construct it;
@@ -2106,8 +2983,11 @@ Diagnostics should distinguish:
 - complete `.=` without writable varying replacement authority or a viable
   replacement/fallback constructor;
 - wrapper-owned `.=` with an invalid optional or variant target shape;
-- partial-instance access or escape requiring a future unsafe control; and
-- an inapplicable or unsupported future unsafe semantic assertion.
+- partial-instance access or escape that needs a
+  `safe<partial-instance-access>` or `safe<partial-instance-escape>` claim;
+- a member that may still be alive, or may be destroyed twice, at destructor
+  exit, naming the applicable claim; and
+- an inapplicable claim or unsupported extension category.
 
 Exact identifiers, wording, presentation, and mandatory-versus-tooling
 boundaries remain future diagnostic and safety work.
@@ -2123,7 +3003,7 @@ Canonical formatting should preserve:
 - omission versus explicit type-default input;
 - ordinary qualifier and parameter ordering;
 - explicit `= default`, `= existing`, and `= forbidden`; and
-- narrow unsafe-control documentation when those controls are later defined.
+- documentation attached to `safe<...>` and `unsafe<...>` enclosures.
 
 Formatters must not reorder packet entries because evaluation order is
 observable. They must not add or remove explicit positional intent, convert
@@ -2158,6 +3038,12 @@ Later work may refine syntax and adjacent mechanisms while preserving:
 - packet multiple-result forwarding remaining distinct from structural packing;
 - ordinary and replacement constructors remaining resultless;
 - demand-driven generated/existing/default/forbidden resolution;
+- a type's transfer list as the list of every stance it allows for
+  construction, assignment, and replacement, with only `copy` generated
+  automatically;
+- constructors, assignments, and replacements working on a same-type source
+  one member at a time, never transferring it whole;
+- replacement constructors coping with every state the destructor copes with;
 - protected complete `.=` reconstruction requiring writable varying replacement
   authority for mutable or immutable values;
 - custom replacement recycling old representation without enclosing `---` or

@@ -6,7 +6,7 @@
 | Audience | Human developers declaring, producing, handling, or forwarding exceptional function outcomes |
 | Applies To | Programmer-facing synchronous exceptional result flow; not a formal grammar or specification |
 | Implementation State | Not established by this repository |
-| Owns | Exceptional result declarations; success and named exceptional completion outcomes; producer `except`; local `catch`; explicit forwarding; outcome reshape; exhaustive outcome acknowledgement; handler binding; exceptional propagation, cleanup, elision, costs, diagnostics, and source stability |
+| Owns | Exceptional result declarations; success and named exceptional completion outcomes; producer `except`; local `catch`; explicit forwarding; outcome reshape; exhaustive outcome acknowledgement; handler binding; outcomes from per-item mapped calls; exceptional propagation, cleanup, elision, costs, diagnostics, and source stability |
 | Does Not Own | Ordinary argument/result routing and callable selection ([function invocation](function-invocation.md)); general declaration behavior ([declarations and bindings](declarations-and-bindings.md)); scope transfers and posts ([core flow control](core-flow-control.md)); general lifecycle ordering ([construction, replacement, and destruction](construction-and-destruction.md)); transfer stances ([transfer stances](transfer-stances.md)); reference origin ([lifetimes and references](lifetimes-and-references.md)); resource disposal ([Zax `using`](using.md)); callable composition ([lambdas and callable composition](lambdas-and-callable-composition.md)); or panic and unsafe proof ([safety and analysis](safety-and-analysis.md)) |
 
 ## Start with success or one named failure
@@ -18,7 +18,7 @@ readCount final : (
   count : Integer,
   failure except : MyReadError
 )(
-  source : String readonly &
+  source : String readonly loan &
 ) = {
   if !sourceIsReadable(source)
     except failure: makeReadError(source)
@@ -36,7 +36,7 @@ A caller handles the exceptional outcome where the call is made:
 
 ```zax
 showCount final : ()(
-  source : String readonly &
+  source : String readonly loan &
 ) = {
   count := readCount(source) catch failure {
     report(failure)
@@ -136,7 +136,7 @@ parseRecord final : (
   consumed : IndexSize,
   failure except : MyParseError
 )(
-  source : Bytes readonly &
+  source : Bytes readonly loan &
 ) = {
   // ...
   return parsedRecord, consumedCount
@@ -252,7 +252,7 @@ loadCount final : (
   count : Integer,
   failure except : MyReadError
 )(
-  source : String readonly &
+  source : String readonly loan &
 ) = {
   count := readCount(source) except failure
   return count
@@ -398,10 +398,15 @@ comma-separated reshape entries are invalid.
 Ordinary mappings remain in the success shape; exceptional mappings remain
 exceptional outcomes. Reshape cannot change either category or merge them.
 
-Explicit entries consume their source and destination labels before remaining
-equal-label matching. Duplicate destination outcome labels are an error.
-Complete no-storage mapping behavior is shared with
-[Zax structural shapes and compatibility](structural-shapes-and-compatibility.md#reusable-mapping-with-reshape).
+A reshape only relabels. Each entry renames its source label to its
+destination label, and labels the reshape does not mention stay as they are.
+All entries apply together, so one reshape can swap two labels. A relabel that
+leaves two outcomes with the same label is an error.
+
+The meaning is the same on every callable surface, whether the reshape is
+applied to an invocation, applied to a callable, or written as a `>|>` stage.
+The no-storage mapping behavior behind it is shared with
+[Zax structural shapes and compatibility](structural-shapes-and-compatibility.md#mapping-callable-results-to-inputs).
 
 ## Result construction and cleanup
 
@@ -606,15 +611,21 @@ Complete panic behavior is defined by
 
 ## Transfer, ownership, and references
 
-Exceptional payload mapping uses ordinary transfer stances. No implicit
-`move` or `last` is added.
+A failure value is passed on like any other result. Nothing can use it again
+once the handler or the outer function has received it, so a by-value failure
+result with no declared stance is passed on as `last`, just as an ordinary
+result with no stance is:
 
-- The producer result stance controls transfer into a handler or forwarding
-  destination.
-- The forwarding result declaration controls what its caller receives.
-- A move-only payload requires a viable declared stance.
-- Terminal-opportunity diagnostics remain ordinary.
-- Provisional cleanup responsibility transfers only after successful mapping.
+- The failure result's declared stance decides how the handler's or the
+  forwarding function's destination is built; with no stance, it is `last`.
+- A function that forwards a failure with `except` decides, with its own
+  failure result, what its caller receives.
+- A function whose callers should receive a copy of the failure declares its
+  failure result `copy`.
+- Inside the handler, the failure value is a named variable, so later uses of
+  it with no stance are copies.
+- A failure value is destroyed like any other result: by its destination when
+  that ends, or at the end of the handler if the handler discards it.
 
 ### Owning payload
 
@@ -623,7 +634,7 @@ openResource final : (
   resource : MyResource * unique last,
   failure except : MyOpenError * unique last
 )(
-  name : String readonly &
+  name : String readonly loan &
 ) = {
   if cannotOpen(name)
     except failure: makeOpenError(name) as last
@@ -632,8 +643,9 @@ openResource final : (
 }
 ```
 
-The selected `failure` result owns its allocation. A handler destination may
-receive it under the declared `last` stance:
+The `failure` result owns its allocation, and the handler receives it with
+`last`. Writing `last` on the failure result says so explicitly; with no
+stance it would be passed on as `last` anyway:
 
 ```zax
 resource := openResource(name) catch failure {
@@ -648,10 +660,11 @@ resource := openResource(name) catch failure {
 A reference can be an exceptional payload directly:
 
 ```zax
-failure except : MyError readonly &
+failure except : MyError readonly loan &
 ```
 
-The selected outcome supplies the control distinction. Ordinary origin analysis
+Like any reference result, a reference payload writes its stance. The
+selected outcome supplies the control distinction. Ordinary origin analysis
 must still prove that the referent survives the handler or forwarding consumer.
 `catch` extends no target life path, and forwarding erases no origin.
 
@@ -659,7 +672,7 @@ An optional reference is used only when the payload itself may contain no
 reference:
 
 ```zax
-failure except : MyError readonly & ?
+failure except : MyError readonly loan & ?
 ```
 
 Optional absence is payload state, not the exceptional-outcome discriminator.
@@ -742,6 +755,82 @@ result := source |>
 ```
 
 Without reshape, equal-label outcomes may share one branch-polymorphic handler.
+
+### Mapping each item of a pack
+
+A function that accepts any number of arguments can run a chain for each one
+with `from each item : in pack |> stages` and pass the results on. If a stage
+can fail, you do not need a handler per item. One handler on the enclosing
+invocation covers every mapped call:
+
+```zax
+parse final : (
+  tree : Tree,
+  failure except : ParseError
+)(
+  text : String readonly loan &
+) = {
+}
+
+header final : (head : Header)() = {
+}
+
+footer final : (foot : Footer)() = {
+}
+
+render final : (page : Page)(head : Header, trees ... : Tree, foot : Footer) = {
+}
+
+publish final : ()(page : Page) = {
+}
+
+report final : ()(problem : ParseError readonly loan &) = {
+}
+
+buildPage final : ()(docs ... : String) = {
+  page := render(header(), from each doc : in docs |> parse(), foot: footer()) catch failure {
+    report(failure)
+    return
+  }
+  publish(page)
+}
+// With three docs, the render call behaves as:
+//   render(header(), parse(doc0), parse(doc1), parse(doc2), foot: footer())
+```
+
+Because `foot` follows the pack in `render`'s inputs, the call supplies it by
+label.
+
+The mapped calls behave as if each one were written out as its own argument.
+`buildPage` makes them before `render` starts, so the handler covers them
+under the ordinary [nested-call rule](#nested-calls-expose-their-outcomes).
+
+Suppose `parse(doc1)` selects `failure`. Then:
+
+- the values already completed are not rolled back; they are cleaned up as
+  already-bound arguments;
+- `parse(doc2)`, `footer()`, and `render` do not run; and
+- the handler runs.
+
+A function that declares the outcome itself can forward it with
+`except failure` instead of `catch`. The remaining items stop in the same way.
+
+The first failure ends the mapping, and failures are never collected. Each
+call completes with exactly one outcome. Gathering several failures would need
+an erased common error object, and Zax does not create one. If the other items
+should keep processing after a failure, handle the outcome inside the stage,
+for example with a helper that substitutes a value, or use an `each`
+statement instead.
+
+When the items have different types, each item's `parse` may be a different
+instantiation with a different payload type. The handler is then checked
+separately for each source path, as for any nested equal-label outcome.
+
+The handler isn't told which item failed. If it needs that, the payload must
+carry it.
+
+[Transforming each item](variadics.md#transforming-each-item) teaches the
+complete mapping form.
 
 ### Retained `>|>` composition
 
@@ -873,6 +962,8 @@ Still deferred:
   declarations belong to ordinary function and call-syntax callable
   prototypes;
 - handlers that recover by producing replacement success results;
+- identifying which item of a mapped pack selected an exceptional outcome,
+  which currently depends on what the payload reports;
 - an explicit catch-all;
 - generalized patterns and guards;
 - async suspension and cancellation;

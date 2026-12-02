@@ -7,7 +7,7 @@
 | Applies To | Explicit acknowledgement of defined but suspicious-looking source; not a formal grammar or diagnostic specification |
 | Implementation State | Not established by this repository |
 | Owns | The intent-acknowledgement mental model; acknowledgeable versus non-acknowledgeable intent errors; `intent<category>{...}` use; the current category registry; intent-specific costs, diagnostics, and source-stability requirements |
-| Does Not Own | Layout and enclosure mechanics ([source structure](source-structure.md)); transfer semantics ([transfer stances](transfer-stances.md)); domain behavior gated by a category, including [Zax `using`](using.md); the complete intent/unsafe/lint distinction, unsafe assertions and permissions ([safety and analysis](safety-and-analysis.md)); or exact diagnostic identifiers |
+| Does Not Own | Layout and enclosure mechanics ([source structure](source-structure.md)); transfer semantics ([transfer stances](transfer-stances.md)); domain behavior gated by a category, including [Zax `using`](using.md); the complete distinction among intent, safety claims, `unsafe`, and lints, and the safety categories ([safety and analysis](safety-and-analysis.md)); or exact diagnostic identifiers |
 | Source / Provenance | Transfer terminal-use review and prior confusable-form intent input |
 
 ## Defined source can still look mistaken
@@ -98,15 +98,15 @@ value = 5
 Complete tokenization, payload shape, layout, and source-tree behavior belong to
 [Zax source structure](source-structure.md).
 
-## Intent, unsafe, and lint suppression are different
+## Intent, safety claims, and lint suppression are different
 
 `intent<...>{...}` says: “This defined but suspicious interpretation is
 deliberate.” It does not accept proof responsibility or suppress an advisory
-lint. The complete distinction among intent, unsafe assertions, unsafe
-permissions, and lint suppression is owned by
-[Zax safety and analysis](safety-and-analysis.md#intent-unsafe-and-linting-are-different).
+lint. The complete distinction among intent, `safe<...>` claims, `unsafe`
+operations, and lint suppression is owned by
+[Zax safety and analysis](safety-and-analysis.md#intent-safety-claims-unsafe-and-linting-are-different).
 
-### Intent is not unsafe
+### Intent is not a safety claim
 
 ```zax
 intent<terminal-source-reuse>{
@@ -118,18 +118,17 @@ This is appropriate only when the operation is actually defined for terminal
 state. The acknowledgement does not revive an ended lifetime, grant writable
 access, override immutability, or make duplicate ownership valid.
 
-An unproved lifetime or alias property belongs to a future narrow unsafe
-assertion instead:
+An unproved lifetime or alias property belongs to a narrow `safe<...>` claim
+instead:
 
 ```zax
-unsafe<replacement-alias>{
-  destination = sourceView
+safe<replacement-alias>{
+  destination = sourceView   // you vouch sourceView does not alias destination in a way that matters
 }
 ```
 
-The complete distinction is defined by
-[Zax safety and analysis](safety-and-analysis.md). Exact unsafe syntax and
-categories remain future analysis-control design.
+The complete distinction and the current categories are defined by
+[Zax safety and analysis](safety-and-analysis.md#vouching-for-safety-safe).
 
 ### Intent is not a warning switch
 
@@ -207,11 +206,14 @@ copying a diagnostic message.
 
 | Category | Meaning acknowledged | Complete behavior owner |
 | --- | --- | --- |
-| `implicit-stance-at-terminal-use` | Keep implicit transfer stance at a proven terminal opportunity where explicit stance could materially change the accepted contract | [Transfer stances](transfer-stances.md#terminal-opportunity-must-be-explicit) |
-| `terminal-source-reuse` | Perform a defined operation after accepted `last` transfer | [Transfer stances](transfer-stances.md#last) |
+| `implicit-stance-at-terminal-use` | Keep the default `copy` at a last use where `as last` would call a different function or run a different operation of the type, including an operation the type's `transfer` list reserves but has not written yet | [Transfer stances](transfer-stances.md#when-a-stance-must-be-written) |
+| `terminal-source-reuse` | Use a variable after `as last`, for an operation its type documents as safe on a finished value | [Transfer stances](transfer-stances.md#last) |
+| `receiver-transfer` | Pass the whole receiver `_` on with `move` or `last`, directly or through a reference made from `_` | [Transfer stances](transfer-stances.md#passing-the-receiver-on) |
 | `asymmetric-saturating-magnitude` | Parse `\|\|value\|` as asymmetric saturating magnitude rather than malformed norm | [Integer operator catalog](integer-operator-catalog.md#magnitude) |
 | `redundant-control-placement` | Deliberately restate detached placement even though `controlArena:` already implies it | [Pointers, allocation, and arenas](pointers-and-arenas.md#allocation-policy-enclosure) |
 | `redundant-outer-tracking` | Deliberately retain optional tracked outer-provenance semantics when the selected contract proves the exact origin | [Zax composition](composition.md#deliberately-retaining-redundant-tracking) |
+| `reference-tracks-replacement` | Deliberately use a member reference after complete replacement of its container, so it observes the new member instance | [Lifetimes and references](lifetimes-and-references.md#direct-member-references-cross-a-renewal-boundary) |
+| `inner-pointer-tracks-replacement` | Deliberately form an interior pointer whose container place is replaceable, so after replacement it reaches the new member | [Pointers, allocation, and arenas](pointers-and-arenas.md#interior-pointers) |
 | `conditionally-unallocated-member` | Deliberately suppress a member's declared automatic allocation while permitting a normal constructor path to leave the pointer vacant | [Construction and destruction](construction-and-destruction.md#automatic-and-explicit-member-construction) |
 | `case-conflicting-enum-member-names` | Declare ASCII case-equivalent enum member names with different enum values | [Enums](enums.md#ascii-case-insensitive-lookup) |
 | `unreachable-selection-clause` | Deliberately retain one semantically proven unreachable complete `case` or `default` clause | [Switch, case, and default](switch.md#ordering-effects-and-overlap) |
@@ -262,7 +264,7 @@ declaration:
 
 ```zax
 intent<redundant-outer-tracking>{
-  possibleOwner final : (result : Car & ?)() =
+  possibleOwner final : (result : Car loan & ?)() =
     tracked via engine.selectedPeer
 }
 ```
@@ -277,10 +279,10 @@ analysis cannot require the acknowledgement. Conversely, when the selected
 contract does not establish exact origin, tracking is necessary and the
 category is inapplicable.
 
-This category cannot preserve redundant `unsafe`; selected-contract proof makes
-that assertion a non-acknowledgeable error that must be removed. Complete
-outer-provenance behavior belongs to
-[Zax composition](composition.md#proved-tracked-and-unsafe-outer-casting).
+This category cannot preserve a redundant `safe<exact-origin>` claim;
+selected-contract proof makes that claim a non-acknowledgeable error that must
+be removed. Complete outer-provenance behavior belongs to
+[Zax composition](composition.md#proved-tracked-and-claimed-outer-casting).
 
 ### Repeated and duplicate resource entries
 
@@ -479,60 +481,51 @@ Complete behavior belongs to
 ### Implicit stance at terminal use
 
 ```zax
+forward final : ()(input : Resource) = {
+}
+
+resource : Resource   // Resource has a copy and a move constructor
+
 intent<implicit-stance-at-terminal-use>{
-  forward(resource)
+  forward(resource)   // the last use of resource
 }
 ```
 
-This confirms that ordinary implicit transfer behavior should remain in effect
-even though analysis found a material terminal opportunity. It does not offer
-`last`.
+With no stance written, `forward(resource)` copies. Because this is the last
+use of `resource`, `as last` would instead run `Resource`'s move constructor,
+so the call is an intent error until a stance is written or the default is
+acknowledged. The acknowledgement keeps the copy; it does not turn the call
+into `as last`.
 
 The clearer ordinary repair is often to state the desired stance:
 
 ```zax
-forward(resource as last)
-forward(resource as move)
-forward(resource as copy)
-forward(resource as deep)
+// each line below is a separate alternative
+forward(resource as copy)   // a deliberate copy
+forward(resource as move)   // the move constructor runs; resource stays usable
+forward(resource as last)   // the move constructor runs; resource is finished
 ```
 
-The same category applies when an owned by-value result reaches its structurally
-final consumer and its producer left stance implicit:
+The acknowledgement covers only this last-use choice. Where a call with no
+stance cannot work at all, such as a call to a parameter declared `via move`
+or `via last`, or a copy of a type that has no `copy`, the stance must be written at
+every use, and no acknowledgement can replace it. See
+[when a stance must be written](transfer-stances.md#when-a-stance-must-be-written).
 
-```zax
-intent<implicit-stance-at-terminal-use>{
-  consume(makePayload())
-}
-```
-
-This keeps the implicit `copy` result behavior. It does not offer `last`.
-
-A scheduled raw result also requires this acknowledgement when its declaration
-leaves stance implicit:
-
-```zax
-intent<implicit-stance-at-terminal-use>{
-  makeValue final : (
-    result : MyValue * = @
-  )() = {
-  }
-}
-```
-
-The clearer ordinary declaration is `result : MyValue * last = @`. Explicit
-`copy` or `move` instead states a deliberate borrowed outward contract and
-remains subject to caller lifetime proof.
+This category applies to variables only. A function result the caller doesn't
+name is a temporary, treated as written with the strongest stance its own
+stance allows, so it never needs this acknowledgement; see
+[temporaries](transfer-stances.md#temporaries).
 
 ### Conditionally unallocated member
 
 ```zax
 MyType :: type {
-  member : Member * = @
+  member : Member * last = @
 
   +++ final : ()(
     condition : Boolean,
-    arena : MyArena &
+    arena : MyArena mutable writable loan &
   ) = {
     intent<conditionally-unallocated-member>{
       if condition
@@ -544,7 +537,7 @@ MyType :: type {
 
 The direct member allocation suppresses automatic pointee allocation for this
 constructor. The acknowledgement confirms that a normal path may deliberately
-leave the valid scheduled pointer vacant; it does not permit an
+leave the owning raw pointer vacant; it does not permit an
 indeterminate pointer representation.
 
 ### Terminal-source reuse
@@ -557,9 +550,31 @@ intent<terminal-source-reuse>{
 }
 ```
 
-The selected `last` consumer has already established terminal source state.
-Acknowledgement permits a later operation only when the type's terminal contract
-defines that operation.
+After `as last`, `resource` is finished. The acknowledgement allows a later
+call only for an operation the type documents as safe on a finished value.
+
+### Receiver transfer
+
+```zax
+Task :: type {
+  submit final : ()() last = {
+    intent<receiver-transfer>{
+      taskQueue.push(_ as last)   // gives the task to a queue the program owns
+    }
+  }
+}
+
+task : Task
+(task as last).submit()           // reads as the task doing something
+```
+
+A call on a receiver, such as `(task as last).submit()`, reads as the task
+doing something, not as the task being given away. So when a function passes
+its whole receiver `_` on with `move` or `last`, directly or through a
+reference made from `_`, the acknowledgement records that the hand-off is
+deliberate. Calling a function on `_`, taking a member of `_`, and passing
+`_` on with `copy` or `deep` need no acknowledgement. Complete behavior is in
+[passing the receiver on](transfer-stances.md#passing-the-receiver-on).
 
 ### Asymmetric saturating magnitude
 
@@ -628,7 +643,7 @@ Four categories acknowledge choices that widen what a [partial](partials.md)
 affects. Each encloses the declaration that makes the choice:
 
 ```zax
-useIt final : ()(myFoo : MyFoo writable &) = {
+useIt final : ()(myFoo : MyFoo writable loan &) = {
   myFoo.func(100)
   intent<grant-redirected-selection>{
     Module.Tools.FooWide :: expose partial   // later func(100) now selects FooWide's overload
@@ -670,7 +685,7 @@ A category should be:
 - narrow enough to identify one suspicious semantic situation;
 - reusable wherever that same situation appears;
 - independent from incidental diagnostic wording;
-- distinct from unsafe proof responsibility;
+- distinct from `safe<...>` and `unsafe` proof responsibility;
 - and discoverable in this registry.
 
 One acknowledgement may name only categories applicable to its payload.
@@ -682,7 +697,7 @@ Future categories require review of:
 - the valid source they acknowledge;
 - why ordinary source is rejected;
 - the behavior owner;
-- interaction with unsafe and lints;
+- interaction with safety claims, `unsafe`, and lints;
 - source-reflection and formatting requirements;
 - and compatibility consequences.
 
@@ -708,7 +723,7 @@ Diagnostics should distinguish:
 - unknown category;
 - category not applicable to the enclosed source;
 - acknowledgement that cannot make a known-invalid operation valid;
-- unsafe responsibility incorrectly expressed as intent;
+- a safety claim or `unsafe` responsibility incorrectly expressed as intent;
 - lint suppression incorrectly used for a semantic error;
 - and malformed acknowledgement source.
 
@@ -740,6 +755,5 @@ Future work remains for:
 - category namespaces and extension policy;
 - interaction with generated source and build contracts;
 - redundant acknowledgement policy as analysis improves;
-- unsafe category syntax;
 - lint declaration and suppression syntax;
 - and formal diagnostic identifiers.

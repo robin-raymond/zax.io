@@ -198,6 +198,31 @@ final : ()(
 Exact endpoint source, normalization, empty ranges, and intrinsic result
 behavior belong to [Zax arrays and slices](arrays-and-slices.md#slicing).
 
+A type that wants its own `take` declares it the same way, with a pre-unary
+phrase component and one splice component:
+
+```zax
+MySequence :: type {
+  operator mixfix
+    pre-unary 'take'
+    splice 1
+  final : (
+    result : MySequence
+  )(
+    start : IndexSize?,
+    endExclusive : IndexSize?
+  ) writable = {
+  }
+}
+```
+
+A type never declares `last values[range]` separately. Writing
+`last values[range]` always calls the type's `take` and then passes the result
+on with `as last`. So it works for any type that declares `take`, and no type
+can make it mean anything else.
+What intrinsic `take` does is described in
+[Zax arrays and slices](arrays-and-slices.md#taking-elements-out-with-take).
+
 ```zax
 CustomCallable :: type {
   operator mixfix
@@ -230,7 +255,7 @@ proxy. The complete mixfix declares the result. Ordinary component results
 matter only when direct mixfix selection finds no applicable candidate and
 decomposition occurs.
 
-Named/default mapping, variadics, result forwarding, lambda-generated callable
+Named/default mapping, variadic call components, result forwarding, lambda-generated callable
 types, construction-like call syntax, non-array delimited forms, and exact
 default timing remain future invocation/indexing integration.
 
@@ -306,13 +331,13 @@ a[b * scale] = value
 
 A longer skeleton does not automatically win.
 
-A viable uniquely best bodyless, `forbidden`, unsupported `default`, or otherwise
+A viable uniquely best `forbidden`, unsupported `default`, or otherwise
 unavailable mixfix produces an unavailable-operation diagnostic and blocks
 decomposition.
 
 When no direct mixfix candidate is viable, ordinary decomposition may proceed.
-A bodyless or `forbidden` declaration may deliberately claim a shape and prevent
-that fallback.
+A `forbidden` declaration may deliberately claim a shape and prevent that
+fallback.
 
 ## Holes and operator fallback
 

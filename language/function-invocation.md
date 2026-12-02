@@ -6,8 +6,8 @@
 | Audience | Human developers reading, writing, or evaluating Zax calls |
 | Applies To | Programmer-facing synchronous function invocation, argument and default binding, results, and callable selection; not a formal specification |
 | Implementation State | Not established by this repository |
-| Owns | Ordinary call syntax; visible callable contracts; bound/unbound callable invocation and installed receiver use; instance and narrow type-callable `once` invocation; the parameter/argument distinction; type parameter slots and type arguments at the shared callable depth; concrete result specialization before literal invocation; positional, named, omitted, type-default, and contextual construction-packet inputs; transfer-aware value/reference binding, including composition preferred projection after an expected type exists; compatibility-posture and source-anchor call/result mapping; evaluation and binding order; ordinary and exceptional completion shapes; result slots, stance, completion, destination ordering, conditional publication, and elision; the callable-facing `self` result contract; multiple-result expression and mapping modes; operator result integration; result routing, including structural decomposition, recomposition, transforming groups, catch destinations, and exceptional forwarding; fixed-arity overload viability and preference; receiver-slot comparison; minted concrete implementations and compatible visible-prototype adaptation; preservation of declaration-side replacement permission through mapping, results, and captures; synchronous call completion; `operator call` input/result mapping; `inline` hints; caller-location defaults; call/index mixfix parameter segmentation at the shared callable depth; invocation diagnostics, costs, and formatting |
-| Does Not Own | The cohesive exceptional-flow model ([exceptional result flow](except.md)); complete transfer meaning ([transfer stances](transfer-stances.md)); uncommitted integer evaluation and realization ([integer literals and realization](integer-literals.md)); literal source, declaration, payload, merge, and join behavior ([literal source and operators](literal-source-and-operators.md)); complete [optional behavior](optional-values.md); lambda/capture representation and callable composition ([lambdas and callable composition](lambdas-and-callable-composition.md)); composition publication, exposure, and route eligibility ([Zax composition](composition.md)); `using` resource enrollment and disposal ([Zax `using`](using.md)); operator forms and selection ([operators](operators.md), [operator catalog](operator-catalog.md)); or complete [reference origin and lifetime](lifetimes-and-references.md) |
+| Owns | Ordinary call syntax; visible callable contracts; bound/unbound callable invocation and installed receiver use; instance and narrow type-callable `once` invocation; the parameter/argument distinction; type parameter slots and type arguments at the shared callable depth; concrete result specialization before literal invocation; positional, named, omitted, type-default, and contextual construction-packet inputs; the positional cursor and labels at a variadic pack, and `from` expansion in argument lists; transfer-aware value/reference binding, including a by-value parameter's own stance and its `via`, how by-value parameters are built from the stance the caller writes, the receiver as an input bound implicitly, and the loan-or-copy requirement, and composition preferred projection after an expected type exists; compatibility-posture and source-anchor call/result mapping; evaluation and binding order; ordinary and exceptional completion shapes; result slots, stance, completion, destination ordering, conditional publication, and elision; the callable-facing `self` result contract; multiple-result expression and mapping modes; result packs in result slots; operator result integration; result routing, including structural decomposition, recomposition, transforming groups, catch destinations, and exceptional forwarding; the single routing rule for forwarded result sequences into calls, returns, and construction, including collisions, the single-result intent error, and incidental labels; overload viability and preference, including selection rules for variadic candidates; receiver-slot comparison; minted concrete implementations and compatible visible-prototype adaptation, including a function value selecting one processing of a variadic callable; preservation of declaration-side replacement permission through mapping, results, and captures; synchronous call completion; `operator call` input/result mapping; `inline` hints; caller-location defaults; call/index mixfix parameter segmentation at the shared callable depth; invocation diagnostics, costs, and formatting |
+| Does Not Own | The variadic pack model: declaring, walking, counting, indexing, mapping, and holding packs ([variadics](variadics.md)); the `label` directive catalog entry ([compiler directives](compiler-directives.md#directive-catalog)); the cohesive exceptional-flow model ([exceptional result flow](except.md)); complete transfer meaning ([transfer stances](transfer-stances.md)); uncommitted integer evaluation and realization ([integer literals and realization](integer-literals.md)); literal source, declaration, payload, merge, and join behavior ([literal source and operators](literal-source-and-operators.md)); complete [optional behavior](optional-values.md); lambda/capture representation and callable composition ([lambdas and callable composition](lambdas-and-callable-composition.md)); composition publication, exposure, and route eligibility ([Zax composition](composition.md)); `using` resource enrollment and disposal ([Zax `using`](using.md)); operator forms and selection ([operators](operators.md), [operator catalog](operator-catalog.md)); or complete [reference origin and lifetime](lifetimes-and-references.md) |
 | Source / Provenance | Legacy function material together with current declaration, qualifier, construction, and source-structure constraints |
 
 ## Mental model
@@ -98,8 +98,8 @@ A bound implementation executes with an installed receiver available through
 ```zax
 Utilities :: type {
   compare final : (result : Boolean)(
-    lhs : String readonly &,
-    rhs : String readonly &
+    lhs : String readonly loan &,
+    rhs : String readonly loan &
   ) unbound = {
   }
 }
@@ -194,6 +194,28 @@ Document :: type {
 Complete receiver qualification is defined by
 [Zax qualifiers](qualifiers.md#receiver-operands).
 
+The receiver behaves like a parameter that is bound implicitly. A function may
+have versions with different receiver stances, and the stance written on the
+receiver chooses among them the same way an argument's stance chooses among
+parameters. A call with no stance written counts as `copy` where the receiver
+allows a copy, and otherwise lends it:
+
+```zax
+Document :: type {
+  publish final : ()() = { }        // no receiver stance: lends _
+  publish final : ()() last = { }   // may finish _
+}
+
+draft : Document
+draft.publish()                     // lends draft: a call with no stance never finishes it
+(draft as last).publish()           // the last version; draft counts as finished
+```
+
+How a call chooses a version is explained in
+[receivers](transfer-stances.md#receivers), and how the receiver is compared
+with the other inputs in
+[partial-order preference](#partial-order-preference).
+
 ### Type and instance calls to `once` functions
 
 A type-owned `once bound` function may be selected through either the type or an
@@ -223,24 +245,55 @@ receiverless call rather than another implementation slot. `once` does not
 create an overload tie between a hidden type-callable implementation and an
 instance implementation.
 
-The receiverless route synthesizes a `copy`-stanced Nothing receiver before
-selection. An exact `last` receiver declaration therefore remains available to
-an instance source but not to the type call:
+A call on the type has no variable to write a stance on, so it is a call with
+no stance, and its receiver is the type's Nothing instance. The Nothing
+instance is a shared stand-in that is nobody's value, so it is pinned: nothing
+is ever built from it. A call on the type therefore lends it and uses the
+version with no receiver stance, even when the type also has a `copy` version:
 
 ```zax
-(value as last).consume()
-MyType.consume() // error when consume requires exact last receiver
+MyResource :: type {
+  inspect final once : ()() = { }
+  inspect final once : ()() copy = { }
+}
+
+MyResource.inspect()   // the version with no receiver stance: the Nothing instance is lent
+resource : MyResource
+resource.inspect()     // the copy version: resource is a copy value and no stance is written
 ```
 
-There is no runtime change from `last` to `copy`. Aliases, forwarding, and
-bound callable values preserve whether they represent receiverless
-lookup or an instance receiver.
+A type whose only version declares a receiver stance can't be called on the
+type itself:
 
-`_` is pointer-shaped, while `_.` supplies the dereferenced form. Mapping to an
-expected pointer prefers `_`; mapping to an expected `MyType` may use `_.`.
-Either form may be passed or returned, including through a verified `self`
-result. Pointer dereference remains unchecked unless the type selected trapping
-Nothing behavior.
+```zax
+MyType :: type {
+  consume final once : ()() last = {
+  }
+}
+
+(value as last).consume()   // fine: the call writes last on the instance
+MyType.consume()            // error: the Nothing instance is pinned, and consume needs a last receiver
+```
+
+This is decided when the program is compiled, not at run time. An alias, a
+forwarded call, or a stored function value keeps track of whether it was a
+call on the type or on an instance.
+
+`_` stands for the receiver, and `_.` names the same value explicitly. A
+`self` result is always a reference, so `return _` in a function with a `self`
+result returns the receiver itself. `_` is not a pointer the programmer made:
+passing `_` on passes the receiver with the same permissions, and making a raw
+pointer from it needs a `safe<unique-raw-borrow>` claim when the compiler
+can't rule out that the receiver lives inside a `unique` allocation. In a
+function whose receiver has no stance, that means passing on a loan, and
+passing it on with `move` or `last` is then an error. In a `move` or `last`
+version, passing `_` on with `move` or `last` is allowed but needs
+`intent<receiver-transfer>`, as
+[passing the receiver on](transfer-stances.md#passing-the-receiver-on)
+explains.
+
+Dereferencing `_` is not checked unless the type chose trapping Nothing
+behavior.
 
 Declaration, `final`, generated default, replacement, and prohibition behavior
 is defined by
@@ -291,7 +344,7 @@ Omitted `:` still occupies one call slot and requires the mixfix parameter's
 declared default. A consumed call/index component produces no intermediate
 call result or proxy; the complete mixfix owns the final result shape.
 
-Exact default timing across a flattened mixfix, variadics, result forwarding,
+Exact default timing across a flattened mixfix, result forwarding,
 lambda/generated callable types, construction-like call syntax, and indexing
 details remain future integration. Complete tree behavior is defined by
 [mixfix operators](mixfix-operators.md#call-index-and-splice-components).
@@ -415,7 +468,7 @@ lifetime cannot regain that authority by being mapped into a parameter,
 forwarded through a result, or captured:
 
 ```zax
-replaceThrough final : ()(target varying : MyType immutable writable varying &)
+replaceThrough final : ()(target varying : MyType immutable writable varying loan &)
 
 restricted final : MyType immutable writable varying & = value
 replaceThrough(restricted) // error: restricted may not delegate replacement authority
@@ -428,68 +481,156 @@ behavior is owned by
 
 ### Transfer-aware value and reference parameters
 
-A transfer stance first changes which parameter contract the argument may
-satisfy. The stance expression performs no transfer because no consumer has been
-selected or run yet. After selection, the parameter's binding form determines
-which object the function may change.
-
-The ordinary contracts are:
+An argument written with no stance means `copy` where the value allows a copy,
+and otherwise the value is lent. A by-value parameter is a new value the
+function owns, and it has two stances. Its **`via` stance** is the least stance
+a call must write; it defaults to `via copy`, which accepts any stance a call
+writes. Its **own stance** says what the function may build from it inside the
+body, like a local variable's stance.
 
 ```zax
-read final : ()(
-  input : Message readonly & copy
-) = {
+log final : ()(input : Message) = {
 }
 
-consume final : ()(
-  input : Message mutable writable & move
-) = {
+send final : ()(input : Message via move) = {
+}
+
+message : Message           // Message has copy and move constructors
+log(message)                // Message's copy constructor builds input
+log(message as move)        // via copy accepts any stance: the move constructor runs
+send(message)               // error: send's input is via move, so the call must write as move or as last
+send(message as move)       // the move constructor builds input
+send(message as last)       // Message has no last constructor, so the move constructor runs
+```
+
+Writing `message as move` does not move anything by itself. It allows a move.
+The constructor that builds the parameter decides what actually happens.
+
+For a by-value parameter, three separate things happen:
+
+1. **Choosing the function.** A call must write at least the parameter's
+   `via` stance:
+
+   | The call writes | `via` stances it satisfies, closest first |
+   | --- | --- |
+   | No stance, or `as copy` | `via copy` |
+   | `as move` | `via move`, then `via copy` |
+   | `as last` | `via last`, then `via move`, then `via copy` |
+   | `as deep` | `via deep`, then `via copy` |
+   | `as loan` | none: a by-value parameter must be built, and lending builds nothing |
+
+   `copy` includes `deep`, so a call written `as deep` satisfies `via copy`
+   too; `via deep` is the closer match. Overloads may differ only in `via`,
+   and the call uses the closest one it satisfies. A call that writes a
+   weaker stance than every overload requires is an error at any use, not
+   only at the variable's last use, as
+   [a later section](#a-last-use-needs-a-stated-stance) explains.
+2. **Building the parameter.** The stance the caller wrote chooses which of the
+   type's constructors builds the parameter. If the type has no constructor
+   for that stance, a weaker one runs: `last` falls back to `move`, then
+   `copy`, as [fallback](transfer-stances.md#fallback) explains. The `via`
+   stance does not change it: a call with `as last` runs the type's `last`
+   constructor if there is one, even for a `via move` parameter. That
+   constructor receives a reference to the caller's variable, which is how a
+   `move` or `last` constructor takes the contents out. The caller's variable
+   ends up in whatever state that constructor leaves it, except that after
+   `as last` it always counts as finished: it can only be destroyed or
+   replaced.
+3. **Inside the function.** The parameter is the function's own value, and its
+   own stance says what may be built from it. An unmarked parameter is `copy`,
+   so its owner, the function, may write any stance on it. A parameter
+   declared `move` forbids copies, and one declared `loan` is pinned for the
+   length of the call.
+
+`Message` has `copy` and `move`; `MyOwnedFile` has only `move`:
+
+| Type | `via` | No stance written | `as move` | `as last` |
+| --- | --- | --- | --- | --- |
+| `Message` | `copy` (the default) | `copy` runs | `move` runs | `move` runs (no `last`) |
+| `Message` | `move` | error: requires at least `move` | `move` runs | `move` runs |
+| `Integer` | `copy` (the default) | `copy` runs | `copy` runs | `copy` runs |
+| `Integer` | `move` | error: requires at least `move` | `copy` runs | `copy` runs |
+| `MyOwnedFile` | `copy` (the default) | error: no `copy` | `move` runs | `move` runs |
+| `MyOwnedFile` | `move` | error: requires at least `move` | `move` runs | `move` runs |
+
+Once a function is chosen, its by-value parameter is built exactly like a
+local variable initialized with the same stance. A `via deep` parameter is
+built with the type's `deep` constructor.
+
+The two stances are independent. Here the call must hand the message over, and
+the body must not copy it either:
+
+```zax
+keep final : ()(input : Message) = {
+}
+
+archive final : ()(input : Message move via move) = {
+  keep(input)              // error: input is move, so nothing may be copied from it
+  keep(input as move)      // fine: the move is visible where it happens
 }
 ```
 
-A reference-shaped `move` or `last` parameter refers directly to caller-owned
-storage. The selected function may take ownership of resources from that value
-during the call:
+The complete rules for `via`, including its uses and why it applies only to
+values that are built, are in
+[by-value parameters and `via`](transfer-stances.md#by-value-parameters-and-via).
+
+A reference parameter builds nothing; it refers directly to the caller's
+variable. The stance written before `&` says what the function may do to that
+variable, and a call must write at least that stance, for every type and every
+time. A reference parameter must write its stance, and `via` on a reference is
+an error, because the stance before `&` already does the job:
 
 ```zax
-consume final : ()(
-  input : Message mutable writable & move
-) = {
-  send(input.payload as move)
+show final : ()(input : Message readonly loan &) = {
 }
-```
+// nothing is copied or taken through input
 
-A by-value `move` or `last` parameter instead constructs an independent
-parameter first. The caller's source is preserved by that copy-in barrier;
-resource transfer affects the local parameter:
-
-```zax
-consume final : ()(
-  input : Message move
-) = {
-  send(input.payload)
+remember final : ()(input : Message readonly copy &) = {
 }
+// may copy from the caller's message
+
+consume final : ()(input : Message mutable writable move &) = {
+  record(input.payload as move)    // takes resources from the caller's message
+}
+
+bump final : ()(value : Integer mutable writable last &) = {
+}
+
+count : Integer
+show(message)              // lending is always allowed
+remember(message)          // no stance means copy, which remember's copy & accepts
+consume(message)           // error: consume requires at least `as move`
+consume(message as move)
+bump(count)                // error: bump requires `as last`, even for an Integer
+bump(count as last)
 ```
 
-By-value `deep` performs `deep` construction at the binding boundary and retains
-`deep` stance in the body. By-value `copy` performs ordinary `copy`
-construction.
+A `loan &` reference lets the function use the caller's value but never copy,
+move, or take it as a whole; a `mutable writable loan &` may still change it,
+and its members, in place. A function that copies or takes the whole value
+through a reference declares `copy &`, `move &`, `last &`, or `deep &`.
+`bump(count)` is an error even though an `Integer` has nothing to take: `bump`
+declared that it may take over `count`, and a call with no stance only allows
+a `copy`.
 
-For an ordinary writable source and otherwise equal `move`/`last` candidates, the
-normal mutable/writable reference form is better than by value. A readonly
-restatement can make that reference nonviable:
+Suppose a function has a `mutable writable move &` reference overload and a
+by-value `via move` overload, and the caller's variable is mutable and
+writable. A call with `as move` uses the reference overload, because it builds
+no new value. Writing `(message as readonly) as move` rules out the reference
+overload; the by-value overload is then used, and its parameter is built by
+copying, because `Message`'s move constructor needs a `mutable writable`
+source.
 
-```zax
-consume((message as readonly) as move)
-```
+When a function has both a loan overload and a by-value overload, a call with
+no stance must choose; see
+[A loan or a copy must be stated](#a-loan-or-a-copy-must-be-stated).
 
-If a readonly-reference variant also remains viable, neither candidate may be
-better overall: the reference may avoid copying, while by value preserves
-caller-owned storage. The later selection model calls this **incomparable**. The
-call is ambiguous rather than silently choosing one ownership effect.
-
-Complete stance meaning, fallback, projection, and source post-state are defined
-by [Zax transfer stances](transfer-stances.md).
+What each stance means, how fallback works, and what state the caller's
+variable is left in are explained in
+[Zax transfer stances](transfer-stances.md#by-value-and-by-reference). Which
+stances a reference parameter may pass on to another function is in
+[passing a value to a reference](transfer-stances.md#passing-a-value-to-a-reference),
+and [loan](transfer-stances.md#loan) defines what a loan promises.
 
 ### Array values, bounded references, and slices
 
@@ -513,8 +654,11 @@ the caller's elements and storage.
 
 When the parameter names a provider instance, the local array uses that
 provider. When it names only `storage type MyStorage`, construction obtains a
-provider of that type. With no storage requirement, construction may reuse a
-compatible source provider or choose the destination context's default.
+provider of that type. With no storage requirement, a provider-backed source
+passed `as last`, or `as move` when its minimum length is zero, may hand its
+whole storage block over;
+otherwise construction uses the destination context's default, never the
+source's provider implicitly.
 
 A source array using another provider remains acceptable because this by-value
 boundary constructs new destination storage.
@@ -558,9 +702,13 @@ does not need the source to support every size named by the parameter. A future
 no-panic callable capability may request stronger static range containment;
 ordinary writable references remain dynamically adapting.
 
-A by-value `T[]` parameter copies only the slice's window description; it does
-not copy the viewed elements. `T[] &` refers to that description and may bind
-to a temporary slice created from an array for the duration of the call.
+A by-value slice parameter, such as `values : T loan[]`, copies only the
+slice's window description; it does not copy the viewed elements. A slice has
+no stance of its own, so the parameter's declaration includes the stance it
+needs for each element before `[]`. A reference to a slice, such as `values : T loan[] &`,
+refers to that description and may bind to a temporary slice created from an
+array for the duration of the call. A slice is never converted into a by-value
+array parameter; `[ from window ]` builds an array explicitly.
 Complete identity, construction, storage selection, qualification, and failure
 behavior belongs to
 [Zax arrays and slices](arrays-and-slices.md#array-and-slice-parameters).
@@ -571,7 +719,7 @@ Preferred projection begins only after normal callable discovery has found a
 candidate and that candidate supplies an expected input type:
 
 ```zax
-tune final : ()(target : Engine readonly &) = {
+tune final : ()(target : Engine readonly loan &) = {
 }
 
 Car :: type {
@@ -583,7 +731,7 @@ tune(car) // projects the preferred Engine member
 ```
 
 The call first finds `tune`; it does not search through `car`. The selected
-prototype then says that this input needs an `Engine readonly &`. Because `car`
+prototype then says that this input needs an `Engine readonly loan &`. Because `car`
 does not match directly, its `preferred` member may supply `car.engine`.
 
 An exact input match always beats preferred projection. If several projected
@@ -623,6 +771,33 @@ The adapter may map `source` to `source.fuel` automatically because `fuel` is
 `preferred`; `own` alone would not authorize that mapping. A written body may
 always pass `source.fuel` explicitly without declaring a preferred route.
 
+### Contract parameters
+
+A [contract](contracts.md) parameter is always a borrowing reference or
+pointer to a contract fulfill member inside the caller's value, so its stance
+is always `loan`. At every call, the caller writes `as static` or `as dynamic`
+to choose how calls inside the function use the caller's fulfillments:
+
+```zax
+drawOne final : ()(shape : Drawable readonly loan &) = {
+  shape.draw()
+}
+
+drawOne(myCircle as static)          // the compiler builds a copy of drawOne for myCircle's type
+drawOne(myCircle as dynamic)         // one shared drawOne; the reference holds a dispatcher (a table of fulfillments)
+drawOne(myBadge.back as static)      // names the member when the type has several Drawable members
+drawOne(myCircle)                    // error: write `as static` or `as dynamic`
+```
+
+A function's author can restrict a parameter to one dispatch by writing
+`static` or `dynamic` right after `&` or `*`. A function that must compile to a
+single body, because it is used as a callable value, stored in a `varying`
+slot, used to fulfill a contract's role, or exported, must declare each
+contract parameter `& dynamic` or `* dynamic`.
+Naming the member also chooses between overloads that accept different
+contracts. Complete rules, including costs, are defined by
+[Zax contracts](contracts.md#passing-a-contract-to-a-function).
+
 ## Positional and named inputs
 
 An ordinary positional input is an expression:
@@ -651,6 +826,17 @@ Input mapping is tested separately for each callable candidate:
 4. A parameter may be mapped at most once.
 5. A positional input never skips the current parameter merely because that
    parameter has a default.
+6. The cursor skips every parameter already supplied by name. Two kinds of
+   name match claim their parameters before any input is placed by position,
+   wherever they are written in the call: a forwarded result's label, and a
+   member decomposed with
+   [`>-`](structural-shapes-and-compatibility.md#decompose-one-value-with--).
+   An explicit label claims its parameter when the call reaches it in source
+   order. After a named input, the next positional input therefore fills the
+   first parameter after it that is still open. A duplicate arises only when a
+   label names a parameter that is already filled. Forwarded results are
+   covered under
+   [how forwarded results find their parameters](#how-forwarded-results-find-their-parameters).
 
 Given:
 
@@ -683,6 +869,72 @@ configure(host: host, 3, true)
 ```
 
 Here `3` maps to `retries` and `true` maps to `verbose`.
+
+### Inputs around a variadic pack
+
+Some functions take any number of extra arguments, such as a list of options. A [variadic parameter](variadics.md#declaring-a-variadic-parameter)
+collects them into a **pack**. To the positional cursor, a pack is simply a
+parameter that keeps accepting inputs:
+
+```zax
+connect final : ()(
+  host : Host,
+  attempts : Integer = 3,
+  extras ... : Option,
+  where : SourceLocation = Compilation.caller
+) = {
+}
+
+myHost : Host
+myFast : Option
+mySecure : Option
+myPlace : SourceLocation
+
+connect(myHost)                              // attempts defaulted; extras empty
+connect(myHost, 5, myFast, mySecure)         // 5 maps attempts; both options join extras
+connect(myHost, :, myFast, mySecure)         // attempts defaulted explicitly
+connect(myHost, extras: myFast, mySecure)    // the label starts the pack; it keeps absorbing
+connect(myHost, 5, myFast, where: myPlace)   // a parameter after the pack only by label
+connect(myHost, myFast, mySecure)            // error: myFast maps attempts, then fails by type
+```
+
+Parameters before the pack map as usual. A positional input still never skips
+a defaulted parameter, which is why the last call fails: `myFast` lands on
+`attempts`. Once the cursor reaches the pack, it stays there and absorbs every
+positional input that follows. A parameter declared after the pack can
+therefore be reached only by its label. You can also label the pack itself:
+`extras:` puts the cursor on the pack, and the inputs after it keep joining.
+
+A prototype may declare several packs. Each one after the first is a parameter
+after a pack, so it starts at its label and absorbs until the next label:
+
+```zax
+tagged$ final : (Tags ... : type, Values ... : type)()(
+  tags ... : Tags,
+  values ... : Values
+) = {
+}
+
+tagged("draft", "urgent", values: 1, 2.5)   // tags takes two inputs; values takes two
+```
+
+To pass values you already hold as separate inputs, write `from`. It expands a
+pack or a fixed-length array into positional inputs that move through the
+ordinary cursor, so they can land in a pack or in ordinary parameters:
+
+```zax
+plot final : ()(x : Integer, y : Integer) = {
+}
+
+myCoords : Integer[2] = [ 3, 4 ]
+plot(from myCoords)   // 3 maps x, 4 maps y
+```
+
+The number of inputs to a call must be known while compiling, so a
+runtime-length slice or array cannot be expanded this way.
+[Variadics](variadics.md#calling-with-a-pack) covers expanding packs, stances
+on the expanded items, and mapping each item with
+`from each item : in items |> stages`.
 
 ### Explicit positional intent
 
@@ -764,7 +1016,7 @@ mapping identifies one concrete expected parameter type, however, that parameter
 supplies the packet's destination:
 
 ```zax
-draw final : ()(point : Point &) = {
+draw final : ()(point : Point readonly loan &) = {
 }
 
 draw(point: [{ .x = 4, .y = 5 }])
@@ -814,19 +1066,19 @@ If the first parameter copies, it captures `1`. If it references `source`, it
 binds before the mutation but may observe `2` when the body later reads the
 referent.
 
-A by-value `move`, `last`, or `deep` parameter performs its required construction
-during this immediate binding step. A reference-shaped `move` or `last`
-parameter immediately refers to existing storage, but its selected body may take
-resources later during the call.
+A by-value parameter is built at this point, by the constructor that the
+caller's stance chooses. A `move` or `last` reference parameter refers to the
+caller's variable from this point on, but the function may take from it later
+during the call.
 
-Producing `source as move`, `source as last`, or an optional phrase form has no
-effect by itself because it only changes the stance offered to selection. The
-selected consumer decides what transfer, if any, occurs.
+Writing `source as move`, `source as last`, or one of the optional forms does
+nothing by itself; it only says what the call allows. The function that is
+called decides what, if anything, is taken.
 
-When a consumer accepts `last optionalValue`, the optional immediately enters
-terminal source state for analysis but keeps required boxed state live until the
-complete consumer finishes. Complete optional state and cleanup behavior is
-defined by
+The optional forms are `last optionalValue` and `move optionalValue`. With
+`last optionalValue`, the optional counts as finished from that point, but its
+contained value stays available until the call finishes; then the optional is
+emptied. Complete optional behavior is explained in
 [Zax optional values](optional-values.md#move-and-last-source-adapters).
 
 This order is programmer-visible. An optimization may elide storage or operations
@@ -965,54 +1217,43 @@ The default expression evaluates once for each actual omission. A captured
 environment or retained state needed by that delayed expression is a cost of the
 visible contract.
 
-A raw pointer parameter may allocate its omission default:
+A borrowing raw pointer parameter can have a default that allocates a value
+for the length of the call. `@` can only go into a pointer that owns the
+allocation, so the default builds a temporary owner and borrows from it with
+`.`:
 
 ```zax
 useValue final : ()(
-  value : MyValue * = @
+  value : MyValue loan * = (: MyValue * last = @).
 ) = {
-  // value is borrowed raw; the body owns no cleanup obligation.
+  // value is a borrowing raw pointer; the body owns no cleanup obligation
 }
+
+useValue()          // the temporary owner lives through the call and frees the allocation afterward
+useValue(myView)    // a supplied pointer keeps its ordinary ownership and lifetime
 ```
 
-`= @` is a default expression, not a cleanup contract on the parameter slot.
-When the caller omits `value`, caller-side invocation machinery owns the
-scheduled allocation temporary through call completion and binds its raw address
-to the parameter. When the caller supplies a value, that source retains its
-ordinary ownership or lifetime responsibility.
+A temporary lives through the call it is part of, and making a pointer from
+`owner.` copies the address without touching the value, as
+[borrowing through `p.`](pointers-and-arenas.md#borrowing-through-p) explains.
+So the callee borrows, and the allocation ends when the call completes.
 
-General default expressions preserve the same boundary:
-
-```zax
-useValue final : ()(
-  value : MyValue * = makeScheduledValue()
-) = {
-}
-```
-
-If the producer returns a scheduled temporary, that temporary remains alive
-through the call and is dispositioned afterward.
-
-A terminally transferred open-ended default can also be adopted into an
-invocation-owned cleanup obligation:
+A function's owning result works the same way:
 
 ```zax
-makeOpenValue final : (
-  result : MyValue * last = @<
-)() = {
+makeValue final : (result : MyValue * last = @)() = {
 }
 
-useValue final : ()(
-  value : MyValue * = makeOpenValue()
+useMade final : ()(
+  value : MyValue loan * = makeValue().
 ) = {
 }
 ```
 
-The caller-side boundary retains the allocation through call completion and
-resets it afterward. This is valid only when the result carries allocation-root
-and disposition authority. A global or ordinary borrowed result causes no
-cleanup to be invented. The callee sees a borrowed raw parameter in every case.
-Use a managed pointer parameter when ownership must transfer into the callee.
+Writing `value : MyValue * = @` is an error, because a borrowing pointer can't
+hold an allocation. Declaring the parameter `MyValue * last = @` instead would
+make the callee own and free the allocation, which changes what the function
+does. Use an owning parameter only when ownership should pass into the callee.
 
 ## Result slots
 
@@ -1047,8 +1288,9 @@ replacement-constructor, and non-call operator result shapes cannot declare
 Each ordinary result declaration establishes:
 
 - an ordered result slot;
-- a source-facing label, type, and qualifications; and
-- a transfer stance that becomes active after construction; and
+- a source-facing label, type, and qualifications;
+- a stance, which says what may be built from the result, inside the function
+  and for the caller alike; and
 - an obligation to contain one complete value whenever the success outcome is
   selected.
 
@@ -1063,7 +1305,9 @@ An ordinary result slot begins unconstructed:
 ```zax
 make final : (
   result : Item
-)() = {
+)(
+  source : Item readonly copy &
+) = {
   return source
 }
 ```
@@ -1091,21 +1335,66 @@ Neither path first constructs an absent result and assigns over it. Complete
 optional construction and transfer is defined by
 [Zax optional values](optional-values.md#parameters-and-results).
 
-A result's initializer or return expression decides how the result slot is
-constructed. Once the slot exists, the stance written on its declaration decides
-how later consumers see it:
+The `return` expression, or the result's initializer, decides how the result
+is built. When the caller uses the result to start a new variable, the result
+and that variable are the same value. So **a result has one stance, with the
+same meaning inside the function and for the caller**:
 
 ```zax
-make final : (
-  result : Item move
-)() = {
-  return source as copy
+makeMessage final : (
+  result : Message move
+)(
+  source : Message readonly copy &
+) = {
+  result.+++(source as copy)
+  inspect(result)               // fine if inspect takes a reference: lending builds nothing
+  cache.store(result)           // error if store takes a Message by value: result is move
 }
 ```
 
-`source as copy` constructs `result`. After construction, ordinary uses of
-`result` in the body offer `move`, and the caller also receives a `move`-stanced
-result.
+`via` on a result is the least stance the function's own `return` must write
+when it builds `result`, just as a parameter's `via` is the least stance a call
+must write:
+
+```zax
+makeBig final : (result : MyBigBuffer via move)() = {
+  return cached                 // error: no stance means copy; write as move or as last
+  return cached as move         // fine
+}
+```
+
+The caller's variable may declare its own stance, because a stance describes a
+place, not where its value came from. The exception is a `loan` result.
+Nothing may be built from it, so the caller receives it as that same value,
+in a variable declared `loan`:
+
+```zax
+stored : Message = makeMessage()          // fine: stored is an ordinary copy variable
+pinned : Message loan = makeMessage()     // fine
+
+giveDevice final : (result : MyDevice loan)() = {
+}
+
+device : MyDevice loan = giveDevice()     // fine: the result is built directly into device
+other : MyDevice = giveDevice()           // error: nothing may be built from a loan result
+```
+
+A reference result must write its stance, like any reference that has no
+single value to take a stance from. A `self` result is the one exception, as
+[`self` results](#receiver-origin-self-results) explains:
+
+```zax
+current final : (
+  result : MyDocument readonly loan &
+)() = {
+}
+```
+
+The caller may use the value the result refers to, as its qualifiers allow,
+but may not copy or keep it, and anything made from it is also a loan. The
+usual lifetime rules for returned references apply; see
+[results](transfer-stances.md#results) and
+[lifetimes and references](lifetimes-and-references.md#returned-references).
 
 A function always returns the types written in its selected prototype, even
 when the compiler evaluates the call early. A number literal in `return` can
@@ -1120,77 +1409,227 @@ makeByte final : (result : Byte)() = {
 Here `55` is checked against `Byte`, and the caller receives a `Byte`. See
 [Zax integer literals and realization](integer-literals.md#concrete-results-and-compile-time-execution).
 
-### Receiver-origin `self` results
+### Result packs
 
-`self` on a reference or pointer result is an explicit callable-boundary
-contract that every returning path returns exactly the invocation receiver `_`:
+A variadic function can return a variable number of results by declaring a
+result pack. The number is fixed for each processing. A pass-through is the
+simplest case:
 
 ```zax
-tune final : (
-  result self : Engine &
-)(profile : Profile readonly &) = {
-  apply(_, profile)
-  return _
+passThrough$ final : (Items ... : type)(results ... : Items)(items ... : Items) = {
+  return from items as last
+}
+
+x : Integer, y : Integer, z : Integer = passThrough(1, 2, 3)   // three results
+```
+
+`results ... : Items` declares a **result pack**. Like an input pack, it is not
+one value or a tuple. Each processing of the function has a fixed number of
+ordinary result slots, one per item, and each slot behaves like a separately
+declared result: routing, acknowledgement, elision, and `return #` apply to
+each slot individually. A caller that knows the count can capture the items with typed
+declarations, as the example does.
+
+A few rules shape how result packs are declared and used:
+
+- The pack's types come from the inputs or from `$(...)`. Neither the body nor
+  an expected result ever supplies them.
+- Acknowledgement and discardability are written once on the pack and apply to
+  every item.
+- Individual items have no labels. A reshape can name an item by its position
+  with
+  [`[N]`](structural-shapes-and-compatibility.md#naming-results-by-position-with-n).
+- The pack as a whole is labeled by its declared name. When the pack is
+  forwarded, that label binds an input pack with the same label, and the items
+  go there as a group. A pack label never binds an ordinary parameter, even
+  when the pack holds one item. Without a match, the items route by position.
+  A reshape such as `reshape results: values:` relabels the whole pack.
+- A prototype may declare several result packs. A result declared after a
+  result pack, including another pack, can be reached only by its label.
+
+Two result packs with labeled `$(...)` supply look like this:
+
+```zax
+makeBoth$ final : (Firsts ... : type, Seconds ... : type)(
+  firsts ... : Firsts,
+  seconds ... : Seconds
+)() = {
+  each first : in firsts {
+    first .= [{}]
+  }
+  each second : in seconds {
+    second .= [{}]
+  }
+}
+
+storeBoth$ final : (Firsts ... : type, Seconds ... : type)()(
+  firsts ... : Firsts,
+  seconds ... : Seconds
+) = {
+}
+
+storeBoth(makeBoth$(Firsts: Integer, String, Seconds: Float)())
+// firsts binds firsts as a group; seconds binds seconds
+```
+
+[Variadics](variadics.md#returning-and-holding-packs) shows how to hold a
+result pack when its number of items depends on how the function was called,
+and how a body builds one item at a time.
+
+### Receiver-origin `self` results
+
+A function that returns its receiver lets callers chain calls. Declaring the
+result `self` says that every `return` hands back exactly the receiver `_`:
+
+```zax
+Engine :: type {
+  tune final : (
+    result self # : Engine &
+  )(profile : Profile readonly loan &) = {
+    apply(_, profile)
+    return _
+  }
+}
+
+engine : Engine
+engine.tune(profile).start()   // like engine.tune(profile); engine.start()
+engine.tune(profile)           // fine: # lets the caller discard the result
+```
+
+The compiler checks that every `return` really returns `_`. It never infers
+`self` for a function that does not declare it, and a function that returns a
+copy of its receiver does not have a `self` result. Composition relies on this
+check to map a call on a member back to the outer value; see
+[the `self` result contract](composition.md#the-self-result-contract).
+
+A `self` result is written with only the receiver's type, `&`, and optionally
+`#`. It is always a reference, never a pointer. It takes its stance and
+qualifiers from the caller, so writing either on it is an error:
+
+```zax
+Engine :: type {
+  peek final : (result self : Engine &)() readonly = {
+    return _
+  }
+  // fine
+
+  peekRestated final : (result self : Engine readonly copy &)() readonly = {
+    return _
+  }
+  // error: a self result takes its stance and qualifiers from the caller
 }
 ```
 
-The compiler verifies the claim. It is not inferred into a public prototype and
-does not apply to copied results. The contract lets composition forwarding
-preserve receiver provenance without performing a runtime outer cast. Complete
-origin, escape, and lifetime meaning belongs to
+**The result is the caller's variable.** It hands back the receiver exactly
+as the caller wrote it: the same variable, the stance written on the call,
+any stance declared on the variable, any `loan` it was reached through, and
+its qualifiers. Whatever the caller may do with that variable, it may do with
+the result, no more and no less. The chosen function's own receiver stance
+and qualifiers do not change that; they decide only which calls can use the
+function and what its body may do with `_`. So `peek`, although declared
+`readonly`, hands back a writable path when it is called on a writable
+variable:
+
+```zax
+engine.peek().tune(profile)   // fine: peek's result is engine itself, which is writable
+```
+
+The stance written on the call travels with the result too, and a stance
+declared on the variable still applies. Here `restricted` is declared `move`,
+which means every transfer from it must be written with `move` or `last`, as
+[declared stances](transfer-stances.md#locals-and-members) explains:
+
+```zax
+// install takes an Engine by value
+restricted : Engine move
+// each line below is a separate alternative
+install(restricted.tune(profile))            // error: like install(restricted),
+                                             // a copy from a variable declared move
+install((restricted as move).tune(profile))  // fine: the move written on restricted reaches install
+install(restricted.tune(profile) as move)    // fine: the same, written later in the chain
+```
+
+How stances travel along a chain, including `as last` and a variable's last
+use, is explained in
+[`self` results carry the caller's variable](transfer-stances.md#self-results-carry-the-callers-variable).
+
+**A `self` result must be used unless it is marked `#`.** Like any result
+without `#`, a `self` result the caller ignores is an error. That lets a type
+insist that a chain continues until a finishing call:
+
+```zax
+Request :: type {
+  prepare final : (result self : Request &)() = { … }
+  stageMore final : (result self : Request &)() = { … }
+  send final : ()() = { … }
+}
+
+request.prepare().stageMore().send()   // fine
+request.prepare()                      // error: prepare's result is required and unused
+```
+
+Write `#` after `self`, as `tune` does, when a call is useful on its own and
+callers may ignore the result. An assignment operator, which changes a place,
+declares its result with `#`, so that `a = b` can be written on its own
+without using the result. The generated `=` does the same; see
+[construction and destruction](construction-and-destruction.md#generated-copy-construction-and-assignment).
+
+A function that returns `_` in some other way follows the ordinary result
+rules. When the function declares no receiver stance, `_` is a `loan` inside
+it, so returning `_` through a `copy &` result is an error: the caller could
+then copy a value the function was only lent. Where a `self` result may be
+used, and how long it stays valid, is explained in
 [lifetimes and references](lifetimes-and-references.md#receiver-origin-self).
 
-### Result mapping and terminal opportunity
+### Results the caller doesn't name
 
-A result's declared stance is part of the producer prototype. Omission means
-implicit `copy`; caller context does not silently rewrite that contract.
+A result the caller doesn't name is a temporary, and nothing can use it again
+after the expression that uses it. So it is treated as written with the
+strongest stance its own stance allows:
 
-An owned by-value result slot is temporary source storage, however. When that
-slot maps into its one complete consumer, selection can determine whether a
-`last` offer would materially change the accepted contract:
+| The result's stance | The unnamed result is treated as written |
+| --- | --- |
+| `copy` (or none), `move`, `last` | `as last` |
+| `deep` | `as deep` |
+| `loan` | nothing can be built from it; it can only be lent, or received as the same value |
 
 ```zax
 consume final : ()(
-  input : Item readonly & copy
+  input : Item readonly loan &
 ) = {
 }
 
 consume final : ()(
-  input : Item mutable writable & last
+  input : Item mutable writable last &
 ) = {
 }
 
 make final : (
   result : Item
-)() = {
+)(
+  source : Item readonly copy &
+) = {
   return source
 }
 
-consume(make())
-// error: state the terminal result intent explicitly
+consume(make(template))   // written as last: the last & consume is chosen
+existing = make(template) // written as last: Item's move or last assignment can run
 ```
 
-This intent error requires:
+A caller can still write a stance on the call, as in
+`consume(make(template) as copy)`. That is fine for a `copy` result and an
+error for a `move` result, which forbids copies. A discarded result is
+destroyed like any unused value. Each result of a function with several
+results follows its own declaration, and failure results follow the same
+rules; see
+[Zax exceptional result flow](except.md#transfer-ownership-and-references).
 
-- an owned by-value result slot;
-- implicit result stance;
-- structurally final mapping of that slot;
-- and a materially different `last`-capable consumer or source outcome.
-
-The producer may declare `result : Item last` or `result : Item copy`. The
-caller may write `make() as last`, or acknowledge deliberately retained implicit
-behavior with `intent<implicit-stance-at-terminal-use>{...}`.
-
-No error is needed when no `move`/`last` consumer is available, `last` would
-accept the same `copy` contract with the same outcome, or the result is discarded.
-Each slot of a multiple-result sequence is considered independently.
-
-A reference result is excluded because its slot owns an access path, not the
-referred-to value. Destroying the result slot does not establish that the
-referent is terminal. Pointer ownership follows the selected pointer contract,
-not temporary result-slot lifetime. See
-[lifetimes and references](lifetimes-and-references.md#returned-references) and
-[pointers and arenas](pointers-and-arenas.md).
+A pointer result follows the ownership rules of its pointer kind. A raw pointer
+result that allocates with `= @` is declared `* last` or `* move`, so it owns
+the allocation and the caller takes it over, as
+[returning an owning raw pointer](pointers-and-arenas.md#returning-an-owning-raw-pointer)
+explains. Temporaries in general are explained in
+[temporaries](transfer-stances.md#temporaries).
 
 ### Opt-in result initialization
 
@@ -1221,29 +1660,32 @@ After every input and omitted default is complete, opted-in result initializers
 run in result-slot declaration order in the selected callee's visible prototype.
 They may refer to any completed input parameter.
 
-A raw pointer result may allocate and attach disposition to its result slot:
+An owning raw pointer result may allocate before the body runs:
 
 ```zax
 makeValue final : (
   result : MyValue * last = @
 )() = {
-  // result is allocated, constructed, and scheduled before body entry.
+  // result is allocated and constructed before body entry
 }
+
+value : MyValue * last = makeValue()   // value takes over the allocation and will free it
 ```
 
-`= @` establishes the pre-body allocation and scheduled raw result.
-`last` is the recommended result stance because caller mapping must transfer that
-schedule rather than copy only the raw address:
+The result owns the allocation, because its stance is `last`. The caller's
+owning pointer takes it over; if the caller discards the result, the temporary
+frees it at the end of the statement. A result declared `* move = @` owns its
+allocation the same way. A borrowing result can't hold an allocation:
 
 ```zax
-value : MyValue * = makeValue()
+borrowValue final : (
+  result : MyValue * copy = @
+)() = {
+}
+// error: a raw copy result cannot own an allocation
 ```
 
-The caller declaration adopts the allocation and schedules its disposition. If
-the result is discarded, the result slot retains responsibility and dispositions
-the successful allocation.
-
-Reporting allocation transfers either a successful schedule or vacancy:
+Reporting allocation gives the caller either an allocation or a vacant pointer:
 
 ```zax
 tryMakeValue final : (
@@ -1252,55 +1694,39 @@ tryMakeValue final : (
 }
 ```
 
-A scheduled raw result with omitted stance defaults to `copy`, but that default
-is suspicious enough to require acknowledgement:
+A result declared `= @` promises a non-vacant pointer whenever success is
+selected. The body may reset or replace the result in between, but must
+restore presence before it completes. `= @!` permits a vacant success result.
+
+| Result initializer | Body-entry state | Normal-exit guarantee |
+| --- | --- | --- |
+| `@` | Definitely present | Definitely present |
+| `@!` | Possibly vacant | Possibly vacant |
+| None | Unconstructed result slot | Body must construct one complete pointer value |
+
+When an opaque operation supplies the pointer, a `safe<pointer-presence>`
+claim may vouch for a presence fact that analysis cannot prove:
 
 ```zax
-intent<implicit-stance-at-terminal-use>{
-  borrowValue final : (
-    result : MyValue * = @
-  )() = {
+acquire final : (result : MyValue * last = @)() = {
+  reset result
+  result = foreignAcquire()            // error: foreignAcquire might return vacant
+
+  if !?result {                        // fix without a claim: restore presence
+    result = @
+  }
+}
+
+acquireTrusted final : (result : MyValue * last = @)() = {
+  reset result
+  safe<pointer-presence>{
+    result = foreignAcquire()          // you vouch foreignAcquire never returns vacant
   }
 }
 ```
 
-The ordinary repair is `last`. Explicit `copy` is also legal and states a
-deliberate borrowed-result contract:
-
-```zax
-borrowValue final : (
-  result : MyValue * copy = @
-)() = {
-}
-```
-
-An immediate use may remain inside the producer result slot's lifetime. Retaining
-the copied address beyond that schedule requires another proved owner, a
-use-site `as last`, or narrow unsafe responsibility where the relationship may be
-valid but is opaque. A proved-invalid escape remains an error.
-
-Explicit raw `move` likewise does not transfer the declaration-attached schedule;
-it is subject to the same outward lifetime boundary. `deep` is available only
-when an exact deep-capable consumer exists and never implies built-in raw-pointee
-cloning. Only `last` ordinarily transfers a scheduled raw result's disposition
-responsibility.
-
-For ordinary result declarations, non-reporting `@` and `@<` also promise a
-non-vacant pointer whenever success is selected. The body may temporarily reset
-or replace the result but must restore presence. `@!` and `@!<` permit a vacant
-success result.
-
-| Result initializer | Body-entry state | Normal-exit guarantee |
-| --- | --- | --- |
-| `@` | Definitely present, scheduled | Definitely present |
-| `@!` | Possibly vacant, scheduled after success | Possibly vacant |
-| `@<` | Definitely present, open-ended | Definitely present |
-| `@!<` | Possibly vacant, open-ended after success | Possibly vacant |
-| None | Unconstructed result slot | Body must construct one complete pointer value |
-
-An opaque operation may use narrow unsafe responsibility to assert a
-presence fact that analysis cannot prove. A path proved to return vacancy
-cannot satisfy a non-reporting contract through unsafe assertion.
+A path proved to return vacancy cannot satisfy a non-reporting contract
+through a claim.
 
 Current ordinary-result syntax cannot express a delayed-construction contract
 that leaves an owning, raw, or optional result unconstructed on body entry while
@@ -1308,13 +1734,11 @@ promising presence whenever success is selected. `= @` provides the promise by
 allocating before body entry; an uninitialized pointer or optional result
 permits delayed construction but exposes no presence guarantee to callers.
 
-References provide borrowed inputs with no independent vacancy state, but do
-not preserve pointer ownership or rebinding. Unchecked pointer dereference may
-mechanically bind a reference to Nothing backing; a statically proved vacant
-source is diagnosed. General future callable preconditions and postconditions
-should express contracts such as “this pointer is present on entry” or “this
-optional/owning result is present on normal exit” without inventing
-pointer-only type qualifiers.
+A reference parameter is never vacant, but it can't own or be rebound, so it
+doesn't replace a pointer that must be present. Contracts such as “this
+pointer is present on entry” or “this optional or owning result is present on
+normal exit” are future work, which may express them through callable
+contracts or through pointer types.
 
 Pre-body constructedness is part of body/prototype compatibility. A body that
 expects a live result on entry cannot be reused with a prototype that leaves
@@ -1580,11 +2004,13 @@ completion position unless a surrounding construct, such as `using`, establishes
 an anonymous destination lifetime for it. An unmarked result must be captured,
 routed, or explicitly discarded.
 
-A short capture consumes a prefix. Every unmentioned trailing result must permit
+A capture with fewer destinations than results, such as `value := measure()`,
+consumes the leading results. Every unmentioned trailing result must permit
 omission.
 
 Protected assignment forms such as `a = b` and `place .= source` return access
-that is discardable in the same way, so each is a complete statement. Operator
+that is discardable in the same way, so each can be written on its own without
+using the result. Operator
 authors choose the same way for their own results; see
 [Zax operators](operators.md#discardable-access-from-assignment-forms).
 
@@ -1644,7 +2070,11 @@ consume(produce())
 ```
 
 A bare invocation in a mapping-capable argument-list position may expose several
-results to consecutive input parameters.
+results as inputs. Used this way, its results form a **forwarded result
+sequence**. Each result whose label names a parameter binds that parameter, and
+the rest take positions under ordinary call rules.
+[How forwarded results find their parameters](#how-forwarded-results-find-their-parameters)
+walks through the rule.
 
 Grouping requires one expression:
 
@@ -1668,7 +2098,23 @@ consume(: = produce())
 ```
 
 It establishes a source-result cursor and a destination-parameter cursor and
-maps the producer's bare result sequence.
+maps the producer's bare result sequence by position. Unlike a bare forwarded
+sequence, it ignores result labels entirely. Write it when results should go in
+result order, however they happen to be labeled:
+
+```zax
+split final : (head : String, tail : String)(text : String) = {
+}
+
+joinReversed final : (result : String)(tail : String, head : String) = {
+}
+
+myText := "left:right"
+reversed := joinReversed(: = split(myText))   // by position: head fills tail, tail fills head
+```
+
+Even though both functions use the labels `head` and `tail`, the explicit form
+pairs them by position, so `split`'s `head` lands in `joinReversed`'s `tail`.
 
 Parentheses on the mapper's right side force expression mode first:
 
@@ -1680,7 +2126,11 @@ The mapper receives one expression value and cannot recover the parenthesized
 call's original multiple-result sequence.
 
 Parentheses are therefore not cosmetic at a multiple-result boundary. A
-formatter must not add or remove them as stylistic cleanup.
+formatter must not add or remove them as stylistic cleanup. Around a call with
+only one result they make no difference. The result binds at its written
+position either way, and the
+[single-result rule](#a-single-result-stays-at-its-position) applies in both
+cases.
 
 A `using` resource list is another mapping-capable context:
 
@@ -1729,6 +2179,54 @@ Grouping does not combine them. At a mapping-capable complete producer boundary,
 operator results use the same acknowledgement, labels, cursors, construction,
 and discard behavior as another callable result shape.
 
+Forwarding is the one place operators differ. Only a bare invocation can be a
+forwarded result sequence, and an operator expression is a single expression
+node. When an operator with several results should supply call inputs, write
+an explicit [routing group](#result-routing-groups). A one-result operator in
+argument position is one expression value and follows the
+[single-result rule](#a-single-result-stays-at-its-position), just like a
+one-result call.
+
+A built-in operator's result label is [incidental](#incidental-labels), so
+ordinary arithmetic never routes by label and never raises an intent error:
+
+```zax
+record final : ()(total : Integer, result : Integer) = {
+}
+
+myLeft := 2
+myRight := 3
+myResult := 10
+record(myLeft + myRight, myResult)   // the sum fills total by position
+```
+
+The sum fills `total` because that is where it is written, even though the next
+parameter happens to be called `result`.
+
+A programmer-declared operator follows the labels in its own declaration. If it
+uses a conventional `result` label that should never route, mark the label
+incidental:
+
+```zax
+MyAmount :: type {
+  operator binary '+' final :
+    (result [<label=incidental>] : MyAmount)(rhs : MyAmount) readonly = {
+  }
+}
+
+store final : ()(total : MyAmount, result : MyAmount) = {
+}
+
+myPrice : MyAmount
+myTax : MyAmount
+myTotal : MyAmount
+store(myPrice + myTax, myTotal)   // the sum fills total by position
+```
+
+Without the marking, the sum would carry a `result` label that names `store`'s
+second parameter while sitting in the first position. That disagreement is the
+single-result intent error.
+
 Zero-result operators remain valid complete operations but cannot supply a value
 to a parent expression node.
 
@@ -1756,6 +2254,27 @@ The producer executes once. The routing entries:
 The first label in each pair selects the source result. The second selects the
 destination parameter. Result routing consistently reads from source to
 destination.
+
+A routing group is written intent. Unlike a bare
+[forwarded sequence](#how-forwarded-results-find-their-parameters), it never
+matches labels on its own: every entry states where its result goes. A
+destination named in a group also moves the call's positional cursor, just as
+an explicit `name: value` input does.
+
+For a single result, a named input such as `count: getCount()` is simpler.
+Reach for a group when a producer offers several results and you want only
+some of them:
+
+```zax
+produceDetailed final : (text # : String, number : Integer)() = {
+}
+
+consumeNumber final : ()(number : Integer, flag : Boolean) = {
+}
+
+consumeNumber(number: = produceDetailed(), flag: true)
+// selects number; the discardable text goes unused
+```
 
 `using` resource mapping reuses the same source/destination order, but its
 destination label introduces a body-visible resource binding rather than
@@ -1818,6 +2337,32 @@ consume(
 Here `text` routes directly to the positional parameter after `first`. Bare `:`
 does not introduce a caller-visible name or a separate anonymous intermediate;
 the existing parameter slot is the destination.
+
+The destination cursor is not separate bookkeeping for the group. It is the
+call's own positional cursor, so it skips any parameter that a forwarded
+sequence elsewhere in the call has claimed by label. That holds even when the
+forwarded sequence is written later in the call:
+
+```zax
+assemble final : ()(a : Integer, b : Integer, c : String) = {
+}
+
+produceA final : (a : Integer, note # : String)() = {
+}
+
+produceX final : (x : Integer)() = {
+}
+
+assemble(x: : = produceX(), produceA())
+// produceA's a claims a by label, so the bare : sends x to b;
+// produceA's note then fills c by position
+```
+
+This is action at a distance: a later argument decides where an earlier bare
+`:` lands. If `produceA` ever stopped offering a result labeled `a`, the same
+group would quietly send `x` to `a` instead. When a result's place should not
+depend on the rest of the call, name the destination, as in
+`x: b: = produceX()`.
 
 ### Existing destinations and new declarations
 
@@ -2113,24 +2658,39 @@ share one evaluation automatically.
 
 ### Cursor exhaustion and optional tails
 
-Simple or explicit mapping consumes producer results while destinations remain.
-A discardable result is still mapped when a destination remains; optionality does
-not make the mapper skip it to improve a later match.
+Forwarded and explicit mapping both consume producer results for as long as
+destinations remain. A discardable result is still mapped while a destination
+remains. Being optional does not make the mapper skip it to improve a later
+match.
 
 If the producer has three results and only two destinations remain, the third may
-remain unused only when it permits omission.
+remain unused only when it permits omission:
 
 ```zax
-consumeFour(
-  produceThreeWithLastOptional(),
-  produceTwoMore()
-)
+consumeFour final : ()(
+  first : Integer,
+  second : Integer,
+  third : Integer,
+  fourth : Integer
+) = {
+}
+
+produceThree final : (low : Integer, middle : Integer, high # : Integer)() = {
+}
+
+produceTwo final : (start : Integer, extra # : Integer)() = {
+}
+
+consumeFour(produceThree(), produceTwo())
+// low, middle, and high fill first, second, and third;
+// start fills fourth; the discardable extra goes unused
 ```
 
-All three results from the first producer map because destinations remain. The
-first result from the second producer maps to destination four. Its remaining
-result must permit omission. Mapping does not backtrack and discard an earlier
-optional result to make room.
+None of these result labels names a parameter, so every result takes a
+position. All three of `produceThree`'s results map, `high` included, because
+destinations remain. `start` then fills `fourth`, which leaves `extra` with
+nowhere to go. That is allowed only because `extra` permits omission. Mapping
+never backtracks to discard an earlier optional result and make room.
 
 ### Structural result mapping
 
@@ -2254,35 +2814,579 @@ and reshape semantics are defined by
 
 ## Forwarding results
 
-### Forwarding into another call
-
-Simple forwarding is positional:
-
-```zax
-consume(produce())
-```
-
-Result labels do not automatically remap parameter names. Use a routing group to
-reorder by labels.
-
-A named argument expects one expression value:
+When one call produces exactly what another needs, its results can go straight
+into that call without being named first:
 
 ```zax
-consume(payload: produceTwo())
+produce final : (text : String, number : Integer)() = {
+}
+
+accept final : ()(
+  flag : Boolean,
+  number : Integer,
+  text : String,
+  enabled : Boolean = false,
+  count : Integer = 0
+) = {
+}
+
+accept(true, produce())   // number and text bind by label; true fills flag
+accept(produce(), true)   // the same call
 ```
 
-This is an error when `produceTwo()` cannot form one usable expression value.
+`produce` offers results labeled `text` and `number`, and `accept` has
+parameters with those same labels. Each result goes to its namesake, whatever
+order either side declares them in. `true` then fills the first parameter still
+open, which is `flag`, so the two calls mean the same thing.
+
+The same rule applies wherever results meet inputs: a nested call, a `|>` chain
+stage, `>|>` composition, `return`, and a construction packet.
+
+### How forwarded results find their parameters
+
+When a bare invocation is used directly as inputs, its results form a
+**forwarded result sequence**. They find their parameters in two steps:
+
+1. Labels match first. Each labeled result binds the parameter with exactly
+   that label, and that parameter is used up. This decides only where results
+   go, not when anything runs: every input still evaluates in the caller's
+   source order. When either label is [incidental](#incidental-labels), no
+   match happens. A label written in a postfix `reshape` is different. It is
+   written intent, so it binds the parameter it names, even an incidental one.
+2. Everything else follows ordinary call rules, in source order. Unmatched
+   results sit where their call was written, alongside the inputs written
+   around them. Positional inputs follow the cursor, and an explicit label
+   moves the cursor as in any call. The cursor skips the parameters used up in
+   the first step, along with any already supplied by an explicit label.
+
+Here are both steps at work, using `produce` and `accept` from
+[the opening example](#forwarding-results) and one more producer:
+
+```zax
+produceMore final : (enabled : Boolean, count : Integer)() = {
+}
+
+accept(true, produce(), produceMore())
+// every result binds by label; true fills flag
+
+accept(produce(), true, enabled: true, 5)
+// true fills flag; enabled by label; 5 follows the cursor into count
+```
+
+In the second call, `number` and `text` are taken by label before anything is
+placed by position. The cursor then starts at `flag` and moves just as it would
+in a call with no forwarding at all.
+
+A parameter you supplied with an explicit label is skipped the same way. After
+an explicit label, the cursor moves to the next parameter that is still open:
+
+```zax
+place final : ()(x : Integer, y : Integer, z : Integer) = {
+}
+
+place(y: 1, x: 2, 3)   // after x:, y is already supplied, so 3 fills z
+place(1, x: 2)         // error: x is supplied twice, by position and then by label
+```
+
+A duplicate arises only when a label names a parameter that is already filled.
+
+Because label matches go first, a forwarded sequence can push a written input
+to a later parameter. That is not an error:
+
+```zax
+measure final : (width : Integer, height : Integer)(shape : MyShape) = {
+}
+
+frame final : ()(height : Integer, width : Integer, margin : Integer) = {
+}
+
+myShape : MyShape
+frame(5, measure(myShape))
+// width and height bind by label, so 5 fills margin
+```
+
+`5` is written first, but `measure`'s results have already taken `height` and
+`width`, so it lands in `margin`. A label match against an explicit label is a
+different matter: that is a
+[collision](#when-two-sources-claim-one-parameter).
+
+A `|>` chain is the same call written in another order: `g() |> f(rest)` means
+exactly `f(g(), rest)`. So a positional input after a label behaves the same in
+both forms:
+
+```zax
+fill final : ()(a : Integer, b : Integer = 0, c : Integer, d : Integer) = {
+}
+
+myFirst := 1
+myLast := 2
+fill(myFirst, c: 3, myLast)     // myFirst fills a; b takes its default; then c, then myLast fills d
+myFirst |> fill(c: 3, myLast)   // the same call
+```
+
+[Lambdas and callable composition](lambdas-and-callable-composition.md#chain-calls-immediately)
+teaches chains in full.
+
+A named argument expects one expression value, so it never receives a whole
+sequence:
+
+```zax
+accept(true, number: produce())   // error: produce() has two mandatory results
+```
+
+### When two sources claim one parameter
+
+Forwarding can supply the same parameter twice. That happens when two
+sequences offer the same label, or when a label match meets an explicit label
+for the same parameter. Again using `produce` and `accept` from
+[the opening example](#forwarding-results):
+
+```zax
+accept(produce(), produce())         // error: number and text are each offered twice
+accept(produce(), number: 7, true)   // error: number from produce() and from the label
+```
+
+A collision is handled by the ordinary [viability](#viability) rule: a
+candidate whose inputs supply a parameter twice is not viable. If another
+candidate is still viable, ordinary selection picks it. If none is, the
+diagnostic shows the collision. A discardable result collides too, because
+permission to go unused does not let it step aside.
+
+In this example the collision rules out one overload, and selection falls
+through to the other:
+
+```zax
+present final : ()(number : Integer, text : String, flag : Boolean) = {
+}
+
+present final : ()(
+  caption : String,
+  count : Integer,
+  value : Integer,
+  enabled : Boolean
+) = {
+}
+
+produceOther final : (number : Integer, flag : Boolean)() = {
+}
+
+present(produce(), produceOther())
+// the first present would receive number twice, so it is not viable;
+// the second matches no labels and takes text, number, number, and flag by position
+```
+
+### Steering a forwarded sequence
+
+A label match is not always what you want. When it isn't, indicate where the
+results go instead:
+
+```zax
+split final : (head : String, tail : String)(text : String) = {
+}
+
+joinReversed final : (result : String)(tail : String, head : String) = {
+}
+
+myText := "left:right"
+
+joined := joinReversed(split(myText))
+// by label: head fills head, tail fills tail
+
+swapped := joinReversed(split(myText) reshape {
+  head: tail:
+  tail: head:
+})
+// the reshape relabels first, so split's head fills tail
+
+byPosition := joinReversed(: = split(myText))
+// explicit positional mapping: no labels are matched
+```
+
+A postfix `reshape` relabels the invocation it follows before any of its results
+route. It binds more tightly than `|>`, so in a chain it relabels just the stage
+it is written on.
+
+A reshape can also give a result the label a parameter expects. Here
+`produce`, from [the opening example](#forwarding-results), offers `text`, but
+the consumer wants `caption`:
+
+```zax
+consumeCaption final : ()(caption : String, number : Integer) = {
+}
+
+consumeCaption(produce() reshape text: caption:)   // text now binds caption
+```
+
+You could also make a result positional by relabeling it to a name that no
+parameter uses. That keeps working only while no parameter has that name, so
+the explicit positional form `: = producer()` is the better choice.
+
+[Structural shapes and compatibility](structural-shapes-and-compatibility.md#naming-results-by-position-with-n)
+defines reshape declarations and the `[N]` names for unlabeled results.
+
+### A single result stays at its position
+
+A call with only one result works differently. One result is one expression
+value, so it binds where it is written, and the label its producer declared
+never moves it. Trouble arises when that label names a different parameter that
+is still unfilled. The label and the position then disagree, and either one
+could be the mistake, so the call is an intent error rather than a guess:
+
+```zax
+getCount final : (count : Integer)() = {
+}
+
+report final : ()(total : Integer, count : Integer) = {
+}
+
+myTotal := 10
+report(getCount(), myTotal)     // intent error: count would reach total by position
+getCount() |> report(myTotal)   // the same intent error
+report((getCount()), myTotal)   // still the intent error: parentheses do not change it
+```
+
+To fix it, say which one you meant. Any of these works:
+
+```zax
+report(myTotal, getCount())                         // reorder: position and label agree
+report(count: getCount(), total: myTotal)           // label the call's inputs
+report(: getCount(), myTotal)                       // by position, on purpose
+report(getCount() reshape count: total:, myTotal)   // relabel to the intended parameter
+report(myTotal, count: = getCount())                // an explicit routing group
+report((: Integer = getCount()), myTotal)           // an anonymous typed destination drops the label
+```
+
+Alternatively, the producer or the consumer can mark the label
+[incidental](#incidental-labels). It then never routes, and never causes this
+error.
+
+The check looks at source shape, not at whether the types would fit. It runs on
+the candidate that selection has already chosen, so it never moves selection to
+another overload, and it fires only when the label names a different parameter
+of that candidate. A common label such as `value` will sometimes trigger it.
+For example, `pad(getValue(), myWidth)` against
+`pad final : ()(width : Integer, value : Integer)` triggers it, and there it
+catches a real swap.
+
+### Names you choose never route
+
+Only the labels declared on result slots route, and only while their results
+are being forwarded. Once a result is bound to a name, that name is the
+caller's private choice:
+
+```zax
+report final : ()(total : Integer, count : Integer) = {
+}
+
+computeTotal final : (result : Integer)() = {
+}
+
+computeCount final : (result : Integer)() = {
+}
+
+total := computeTotal()
+count := computeCount()
+
+report(total, count)                 // positional
+report(count, total)                 // positional, not an error: count fills total
+report(count: count, total: total)   // by label, when wanted
+report(count:, total:)               // error: empty labels omit both inputs, and report has no defaults
+```
+
+`report(count, total)` hands `count` to `total` without complaint. The variable
+names are the caller's own, so the call is purely positional.
+
+The last line looks like a by-name shorthand, but it is not. In an ordinary
+call, a bare `count:` acknowledges an omitted input. Inside a
+[routing group](#two-cursors) such as `text: = produce()`, the same spelling
+selects the same-named result instead. Neither meaning passes a local variable
+by name.
+
+Renaming a local variable therefore never reroutes a call, and the same holds
+for the item name in a
+[`from each` mapping](variadics.md#transforming-each-item).
+
+Destinations never match labels implicitly either. New names come from
+selecting results by label or from typed declarations, and existing places
+receive results in result order. Using `produce` from
+[the opening example](#forwarding-results):
+
+```zax
+number:, text: = produce()                      // new same-named bindings, selected by label
+
+existingText : String
+existingNumber : Integer
+existingText, existingNumber = produce()        // assignment in result order
+```
+
+`number, text := produce()` is an error. Each destination entry is read on its
+own, so `number` would be an assignment into an existing place, and `text`
+would take an inferred type from the second result by position alone.
+[Declarations and bindings](declarations-and-bindings.md#multiple-results)
+lists the complete destination forms.
+
+Put together, every label-related error comes from one of three situations:
+
+- two meaningful declared labels disagree, such as a result label and a
+  parameter label;
+- one parameter is supplied twice; or
+- a [significant](#significant-labels) parameter receives a value that doesn't
+  show the parameter's name.
+
+A name the caller chose never routes, and outside a significant parameter it
+never causes an error by itself. That is why
+`report(getCount(), myTotal)` is an intent error while `report(count, total)`
+is not.
+
+### Explicit routing moves the cursor
+
+A label match and an explicit label affect the cursor differently. A label
+match uses up its parameter without anything written at a position, so later
+positional inputs simply fill whatever remains. An explicit label, whether
+`count: value` or a routing group `count: = producer()`, is a written
+instruction, and it moves the cursor as in any call:
+
+```zax
+getCount final : (count : Integer)() = {
+}
+
+report final : ()(total : Integer, count : Integer) = {
+}
+
+myTotal := 10
+report(count: = getCount(), myTotal)
+// error: the cursor moves past count, so myTotal has no parameter
+
+report(myTotal, count: = getCount())
+// total by position, then count by label
+```
+
+### Incidental labels
+
+Many labels mean nothing beyond "the answer": `result`, `output`, and similar
+conventional names. Writing `[<label=incidental>]` after the name marks the
+label as carrying no meaning, so it never routes implicitly:
+
+```zax
+addUp final : (result [<label=incidental>] : Integer)(left : Integer, right : Integer) = {
+  return left + right
+}
+
+record final : ()(total : Integer, result : Integer) = {
+}
+
+myResult := 7
+record(addUp(1, 2), myResult)      // addUp's result fills total by position
+record(5, result: = addUp(1, 2))   // explicit selection still works
+```
+
+Without the marking, `addUp`'s `result` label would name `record`'s second
+parameter while the call sits in the first position. That is the single-result
+intent error.
+
+The marking can go on either side of a call:
+
+- An incidental **result** label never binds a parameter by label and never
+  raises the single-result intent error.
+- An incidental **parameter** label is never claimed by a producer's label. A
+  single result whose label names an incidental parameter raises no intent
+  error, because no two meaningful labels disagree. A
+  [`>-` member](structural-shapes-and-compatibility.md#decompose-one-value-with--)
+  with that name does not bind it either, so the parameter must be supplied
+  another way.
+- Explicit use still works in both cases: `name: value`, routing groups, and
+  reshape labels. A reshape label is written intent, so it binds even an
+  incidental parameter.
+
+Here the marking is on the parameter side:
+
+```zax
+getTotal final : (total : Integer)() = {
+}
+
+getCount final : (count : Integer)() = {
+}
+
+store final : ()(count : Integer, total [<label=incidental>] : Integer) = {
+}
+
+myCount := 3
+store(getTotal(), 5)
+// no intent error, because total is incidental on store; the call is purely
+// positional, so getTotal()'s result fills count and 5 fills total
+store(getCount() reshape count: total:, myCount)    // the reshape label binds the incidental total
+```
+
+Most declarations whose result is labeled `result` need no marking, because the intent error
+fires only when a label names a different parameter. Marking every label
+incidental would throw away the routing that a meaningful label provides.
+
+The directive appears only in the declaration; callers write nothing extra.
+Like the label itself, the marking belongs to the visible prototype, as
+[compatible visible prototypes](#compatible-visible-prototypes) explains. The
+directive is listed in the
+[compiler directive catalog](compiler-directives.md#directive-catalog).
+
+A built-in operator's result label is incidental, as
+[operator result shapes](#operator-result-shapes) shows.
+
+### Significant labels
+
+Some parameters are easy to fill with the wrong value, because position alone
+doesn't show what the value means. Writing `[<label=significant>]` after a
+parameter's name requires every caller to show that name with the value:
+
+```zax
+MyDocument :: type {
+  caption : String
+}
+
+publish final : ()(body : String, caption [<label=significant>] : String) = {
+}
+
+getCaption final : (caption : String)() = {
+}
+
+myBody := "Hello"
+caption := "Greeting"
+myDocument : MyDocument
+
+publish(myBody, caption)               // fine: the variable is named caption
+publish(myBody, caption: "Greeting")   // fine: an explicit label
+publish(myBody, myDocument.caption)    // fine: the member is named caption
+publish(myBody, >- myDocument)         // fine: the decomposed member caption binds by name
+publish(myBody, getCaption())          // fine: the result is labeled caption
+publish(myBody, "Greeting")            // error: nothing names caption
+publish(myBody, : "Greeting")          // error: positional intent does not override it
+```
+
+A matching name only confirms the value. It never routes it:
+
+```zax
+publish(caption, myBody)
+// error: caption fills body by position, and myBody then reaches caption
+// without naming it
+```
+
+So a significant parameter is the one place where a name the caller chose
+matters. Even there, the name is checked, never used to move a value.
+
+A value keeps its name only through built-in constructs whose meaning is fixed
+and which pass the value along unchanged:
+
+- a bare variable, or member access, which keeps the member's name;
+- grouping, as in `(caption)`;
+- a leading `:`, as in `: caption`, which neither adds nor removes a name;
+- a stance restatement, such as `caption as copy`;
+- a member decomposed with `>-`;
+- an [argument declaration](#argument-declaration-expressions) with that name,
+  such as `(caption : String = "Greeting")`.
+
+A call result shows a name only through its own declared label, as
+`getCaption()` does above. Any operator, conversion, or other call produces a
+new value with no name, because the value has changed: neither `area * 2` nor
+`sqrt(area)` is still the area.
+
+```zax
+publish(myBody, caption as copy)          // fine: the same value, restated
+publish(myBody, : caption)                // fine: : does not change the name
+publish(myBody, caption + "!")            // error: a new value; write caption: caption + "!"
+publish(myBody, caption: caption + "!")   // fine
+```
+
+A conversion with `as` is a new value too, unlike a stance restatement that
+uses the same keyword:
+
+```zax
+MyCaption :: type { }
+// assume MyCaption declares a conversion to String, as shown in casting
+
+publishFrom final : ()(caption : MyCaption) = {
+  publish("Hello", caption as String)            // error: a conversion makes a new value
+  publish("Hello", caption: caption as String)   // fine
+}
+```
+
+Conversions are described in [casting](casting.md).
+
+A result label marked incidental shows no name, because an incidental label
+carries no meaning:
+
+```zax
+getText final : (caption [<label=incidental>] : String)() = {
+}
+
+publish(myBody, getText())            // error: getText's caption label is incidental
+publish(myBody, caption: getText())   // fine
+```
+
+A significant pack is checked as a whole. Its items arrive together, so the pack
+must be started by its name: an explicit label, a forwarded result pack with that
+label, or `from` a source pack with that name. Supplying no items is fine,
+because nothing reached the pack without its name:
+
+```zax
+publishAll final : ()(body : String, tags ... [<label=significant>] : String) = {
+}
+
+publishAll(myBody, tags: "draft", "urgent")   // fine: the label starts the pack
+publishAll(myBody)                            // fine: the pack is empty
+publishAll(myBody, "draft", "urgent")         // error: the pack is filled without naming tags
+
+forwardTags final : ()(body : String, tags ... : String) = {
+  publishAll(body, from tags as copy)         // fine: the source pack is named tags
+}
+```
+
+A label with no marking is **descriptive**: it describes the value, binds a
+forwarded result with the same label, and otherwise takes positional inputs.
+`[<label=descriptive>]` states that default explicitly. Every label has one of
+three markings:
+
+| Marking | Behavior |
+| --- | --- |
+| None, or `[<label=descriptive>]` | The default. A forwarded result with the same label binds it; otherwise it takes positional inputs |
+| `[<label=incidental>]` | Never routes implicitly; explicit use still works |
+| `[<label=significant>]` | Every value supplied to it must show its name |
+
+`significant` can mark parameters only. Like the other markings, it belongs to
+the visible prototype.
+
+### Leftover results
+
+A producer can offer more results than the consumer takes. Any forwarded result
+that no parameter consumes must be discardable:
+
+```zax
+outline final : (width : Integer, height # : Integer)(shape : MyShape) = {
+}
+
+area final : (result : Integer)(width : Integer) = {
+}
+
+myShape : MyShape
+myArea := area(outline(myShape))              // width by label; the discardable height goes unused
+myArea2 := myShape |> outline() |> area()     // the same call
+```
+
+Pack items are stricter. An item carried into a `|>` stage by
+`from each item : in items |> stages` has no discard marking, so if that stage
+does not consume it, the call is always an error. Items of a
+[result pack](#result-packs) follow whatever discardability the pack declares.
 
 ### Forwarding from a return
 
-A bare invocation can forward a compatible complete result sequence:
+`return produce()` forwards a complete result sequence by the same rule.
+Labeled results fill the result slots with the same labels first, and the rest
+fill the remaining slots in order. Here `wrapper` reuses `produce` from
+[the opening example](#forwarding-results):
 
 ```zax
 wrapper final : (
   number : Integer,
   text : String
 )() = {
-  return produce()
+  return produce()   // produce's text and number fill the same-labeled slots
 }
 ```
 
@@ -2292,15 +3396,53 @@ Return routing can remap labels:
 return text: outputText:, number: outputNumber: = produce()
 ```
 
-Grouping always requires one expression:
+A return can also label the values it supplies, the way a call labels its
+inputs. Each label fills the result slot it names, and later unlabeled values
+fill the next open slots after it:
+
+```zax
+describeAnswer final : (text : String, number : Integer)() = {
+  return number: 42, text: "answer"   // each value goes to the slot with its label
+}
+
+describeAgain final : (text : String, number : Integer)() = {
+  return text: "answer", 42           // 42 fills number, the next open slot
+}
+```
+
+The same cursor rules as a call apply. A label on a
+[result pack](#result-packs) starts that pack, which keeps absorbing values
+until the next label:
+
+```zax
+regroup$ final : (Lefts ... : type, Rights ... : type)(
+  rights ... : Rights,
+  lefts ... : Lefts
+)(
+  leftInputs ... : Lefts,
+  rightInputs ... : Rights
+) = {
+  return lefts: from leftInputs as last, rights: from rightInputs as last
+}
+```
+
+A labeled value, `label: value`, is not a routing group. A routing group pairs a
+source label with a destination label and ends in `= producer()`.
+
+Parentheses change what a return forwards. A parenthesized call must be one
+expression value:
 
 ```zax
 return (produce())
 ```
 
-It does not preserve a multi-result sequence.
+Here the parentheses ask for a single value, so the multi-result sequence is
+not forwarded. This works only if `produce()` can form one usable value. To
+forward every result, leave the parentheses off.
 
-Result routing itself cannot be grouped as an expression:
+It can also be tempting to wrap a long routing group in parentheses to spread it
+across lines. Result routing cannot be grouped as an expression, so this is an
+error:
 
 ```zax
 return (
@@ -2310,7 +3452,9 @@ return (
 // error: result routing cannot be grouped as an expression
 ```
 
-Use naked return routing and explicit continuation for multiline layout.
+To lay the group out over several lines, write the routing directly after
+`return`, without parentheses, and continue it onto the next lines with
+explicit continuation.
 
 ### Forwarding into construction
 
@@ -2322,8 +3466,12 @@ pair : Pair = [{
 }]
 ```
 
-This selects a compatible `Pair` constructor. It does not implicitly pack result
-labels into stored members or create one anonymous structural value.
+This selects a compatible `Pair` constructor, and the results route into that
+constructor's parameters by the
+[same rule](#how-forwarded-results-find-their-parameters) as in a call. Labels
+that name constructor parameters bind first, and the rest fill positions. The
+packet does not match result labels against `Pair`'s stored members, and it
+does not create one anonymous structural value.
 
 Use explicit `-<` recomposition when the remaining results should become one
 structural value; see
@@ -2361,7 +3509,7 @@ would fill its compile-time parameter, which the arguments do not:
 
 ```zax
 parseValue$ final : (ResultType : type = Integer)(result : ResultType)(
-  text : String readonly &
+  text : String readonly loan &
 ) = {
 }
 
@@ -2548,7 +3696,9 @@ candidates. See
 
 A candidate is viable only when:
 
-- every explicit input and omission maps without duplication;
+- every explicit input, omission, and forwarded result maps without
+  duplication, so a [collision](#when-two-sources-claim-one-parameter) makes
+  that candidate not viable;
 - every required parameter receives a value or declared default;
 - arguments and receiver operands can bind with required types, qualifications,
   and transfer behavior;
@@ -2562,8 +3712,8 @@ does. An error inside a generic body never makes a candidate not viable.
 
 Private declarations outside the caller's permitted context are ineligible
 before preference. Availability of an eligible visible candidate is checked
-after preference so a uniquely best bodyless, forbidden, or unsupported
-generated declaration can report unavailable-best rather than falling through.
+after preference so a uniquely best forbidden or unsupported generated
+declaration can report unavailable-best rather than falling through.
 
 A number literal can directly supply a parameter declared with an integer type:
 
@@ -2602,29 +3752,126 @@ Neither dominates the other. The call is ambiguous.
 The per-slot better relation must be asymmetric, transitive, and acyclic. It need
 not declare every pair comparable.
 
-Transfer fallback compares accepted stance:
+For each argument, the compiler compares several things: how well the stance
+matches, whether the type needs a conversion, whether the qualifiers match
+exactly, and, separately, how well the receiver's stance matches and how
+well the results fit what the caller expects. Stance is just one of these.
+A better stance match never wins over a worse type or qualifier match.
 
-- `copy` accepts `copy`;
-- `deep` accepts only `deep`;
-- `move` prefers `move`, then falls back to `copy`;
-- `last` prefers `last`, then falls back to `move` and `copy`.
+```zax
+// a Message converts to a Packet
+deliver final : ()(input : Message) = {
+}
 
-Value/reference binding, exact qualification, type conversion, receiver stance,
-and applicable result quality remain independent dimensions. Better stance does
-not automatically defeat worse ownership or qualification behavior.
+deliver final : ()(input : Packet via last) = {
+}
 
-An exact mutable/writable `move` or `last` reference is better than ordinary
-copy-in processing when the source is mutable/writable and every other comparison
-is no worse. A readonly reference versus by value, or exact `last` by value
-versus fallback `move` by reference, may have no clear overall winner and remain
-incomparable.
+deliver(message as last)
+// error: ambiguous. The first matches the type exactly but not the stance;
+// the second matches the stance exactly but needs a conversion.
+```
 
-Receiver stance is another slot:
+The same happens when an array argument fits both a by-value array parameter
+and a slice parameter, because passing an array as a slice is a conversion:
 
-- exact receiver stance admits only that stance;
-- unstanced receiver declaration is fallback for every stance;
-- exact receiver stance beats fallback when other comparisons permit dominance;
-- receiver matching does not use the source stance fallback ladder.
+```zax
+drain final : ()(values : MyMessage[0..]) = {      // exact type, via copy
+}
+
+drain final : ()(values : MyMessage move[]) = {    // needs a slice, but matches move
+}
+
+drain(messages as move)       // error: ambiguous
+drain(messages[..] as move)   // the slice version: the argument is already a slice
+```
+
+The two versions would leave `messages` differently, so the compiler does not
+pick one; [arrays and slices](arrays-and-slices.md#when-an-array-fits-both-an-array-and-a-slice-parameter)
+explains the choices.
+
+When comparing stances alone, the parameter closest to what the call wrote is
+best. A by-value parameter is compared by its `via` stance, and a reference
+parameter by the stance before its `&`. A `loan &` reference comes last: any
+call can use it, and a call written `as loan` can use only a `loan &`
+parameter.
+
+| The call writes | By-value parameters it can use, closest first | Reference parameters it can use, closest first |
+| --- | --- | --- |
+| No stance, or `as copy` | `via copy` | `copy &`, then `loan &` |
+| `as move` | `via move`, then `via copy` | `move &`, then `copy &`, then `loan &` |
+| `as last` | `via last`, then `via move`, then `via copy` | `last &`, then `move &`, then `copy &`, then `loan &` |
+| `as deep` | `via deep`, then `via copy` | `deep &`, then `copy &`, then `loan &` |
+| `as loan` | none | `loan &` only |
+
+`copy` includes `deep`, so a call written `as deep` can also use `via copy` and
+`copy &`. A call with no stance on a value that forbids copies lends it, so it
+can use only `loan &`.
+
+There is one exception to this order. When a call with no stance could use
+either a `loan &` reference or a by-value parameter, the by-value parameter
+does not win, even though `copy` ranks above `loan`. The caller must write
+`as loan` or `as copy`, as
+[a loan or a copy must be stated](#a-loan-or-a-copy-must-be-stated) explains.
+
+Apart from that, whether a parameter is by-value or by reference does not
+count for or against it in this comparison; it only matters in a later
+tie-breaker, described below. Overloads may differ only in `via`. A call with
+no stance can never use a `via move` or `via last` parameter, so it uses the
+overload with no `via`:
+
+```zax
+emit final : ()(input : Message) = {
+}
+
+emit final : ()(input : Message via move) = {
+}
+
+emit final : ()(input : Message via last) = {
+}
+
+emit(message)           // the emit with no via
+emit(message as move)   // the via move emit
+emit(message as last)   // the via last emit
+```
+
+The receiver is one more input, compared on equal terms with the others. A
+version qualifies when the stance written on the receiver allows what that
+version takes, along `copy`, `move`, `last`, and the receiver's own stance
+allows the version's stance. A version with no receiver stance always
+qualifies. Among the versions that qualify, the closest to the written stance
+wins, with one exception: a `last` version never serves a call written
+`as move`, because the caller expects a usable value afterward. A call with no
+stance counts as `copy` where the receiver allows a copy, and otherwise lends
+it:
+
+```zax
+MyValue :: type {
+  refresh final : ()() = { }        // no receiver stance: lends _
+  refresh final : ()() copy = { }   // may copy from _
+  refresh final : ()() move = { }   // may take resources out of _
+}
+
+plain : MyValue
+plain.refresh()                 // the copy version: plain allows copies, and no stance means copy
+(plain as last).refresh()       // the move version: it takes no more than last and is closest
+
+locked : MyValue move
+locked.refresh()                // the version with no receiver stance: locked forbids copies, so it is lent
+(locked as move).refresh()      // the move version
+```
+
+A `move`, `last`, or `deep` version is chosen only when the call writes that
+stance; a variable's declared stance never chooses a version for it. Adding a
+`copy` version to a type can change which version an existing call with no
+stance uses on a value that allows copies. A `copy` version can't change the
+caller's value, so the caller's code stays correct. Constructors compare their
+receiver the same way; see
+[choosing a constructor](construction-and-destruction.md#choosing-a-constructor).
+
+The later tie-breakers still apply. Suppose a function has a
+`mutable writable move &` reference overload and a by-value `via move`
+overload, and the caller's variable is mutable and writable. A call with
+`as move` uses the reference overload, because it builds no new value.
 
 Generic candidates fit this structure. Only between otherwise equally good
 matches does a non-generic candidate beat a generic one, and one generic
@@ -2634,6 +3881,35 @@ see [specializations](generics.md#specializations).
 The remaining complete type, qualification, indirection, and
 generated-candidate preference table is future callable-selection work. Its
 eventual rules must fit this partial-order structure.
+
+### A loan or a copy must be stated
+
+A function may have two overloads, one taking a `loan` and one taking a value:
+
+```zax
+adjust final : ()(input : MyType mutable writable loan &) = {
+}
+
+adjust final : ()(input : MyType) = {
+}
+
+adjust(value)           // error: both fit; write `as loan` or `as copy`
+adjust(value as loan)   // the loan overload: adjust may change value in place
+adjust(value as copy)   // the by-value overload: an exact match for copy
+```
+
+Normally `copy` ranks above `loan`, so you might expect the by-value overload
+to win. It does not, because the two overloads can behave quite differently: a
+`mutable` `loan` lets the function change your variable, which a by-value
+`copy` cannot, and a by-value function may keep the value it receives. So when
+both fit a call with no stance, you must write `as loan` or `as copy`. This is
+an ordinary error, not an intent error: there is no default behavior worth
+keeping with an acknowledgement.
+
+So here a call with no stance and a call with `as copy` behave differently: the
+first is an error, the second uses the by-value overload. A stance declared on
+your variable does not decide the choice either, because a reader of the call
+should not have to look up the declaration.
 
 ### Demand-time ambiguity
 
@@ -2646,8 +3922,8 @@ At a use:
 - no viable candidate is an error;
 - several nondominated viable candidates are ambiguous;
 - an eligible visible declaration may be uniquely best but unavailable to
-  invoke, for example because it is bodyless, forbidden, or requires generated
-  behavior the language cannot supply;
+  invoke, for example because it is forbidden or requires generated behavior
+  the language cannot supply;
 - that unavailable-best case is an error;
 - and selection does not fall through to a weaker available declaration.
 
@@ -2658,54 +3934,92 @@ public declaration.
 A resolved function value or exact typed function alias may select one complete
 prototype before invocation. A fully typed function value selects one generic
 instantiation the same way; see [naming a generic](generics.md#naming-a-generic).
+It selects one processing of a variadic function the same way, as
+[a function value for a variadic function](#a-function-value-for-a-variadic-function)
+shows.
 Complete exact-prototype syntax remains later callable-selection work.
 
-### Terminal opportunity requires intent
+### A last use needs a stated stance
 
-**Terminal** means that analysis can prove this is the source's final ordinary
-use before its existing lifetime reaches destruction. It is an opportunity
-because a `last` consumer could take ownership of resources that would otherwise
-be released soon.
-
-Invocation never silently upgrades implicit `copy` or explicit `move` to
-`last`. When analysis proves that an implicit source use is terminal and
-offering `last` could materially change the accepted contract, the call is an
-[intent error](intent-acknowledgements.md):
+A call with no stance means `copy`, and the compiler never adds `move` or
+`last` for a named variable. Two rules follow:
 
 ```zax
-forward(resource)
-// error: state copy, move, last, or deep intent explicitly
+relay final : ()(input : Message) = {
+}
+
+sendCount final : ()(count : Integer) = {
+}
+
+send final : ()(input : Message via move) = {
+}
+
+send(message)       // error at any use: send requires at least `as move`
+relay(message)      // copies; at a last use, an intent error: `as last`
+                    // would run Message's move constructor instead
+sendCount(count)    // copies; no error anywhere, because nothing could differ
 ```
 
-The programmer states the stable choice:
+- **Necessity, at any use.** When a call can work only with `move` or `last`,
+  because the parameter requires it or the type has no copy, leaving the
+  stance unstated is an error wherever the call appears.
+- **Intent, at a last use.** When the compiler can prove that this is the
+  last time the variable is used before it is destroyed, it compares the
+  default `copy` with what `as last` would do. If `as last` would call a
+  different function, or run a different constructor, assignment, or
+  replacement, the call is an [intent error](intent-acknowledgements.md).
+  Stances listed in the type's `transfer` list count as if their operations
+  were already written.
+
+The programmer then writes the stance they mean:
 
 ```zax
-forward(resource as last)
-forward(resource as move)
-forward(resource as copy)
-forward(resource as deep)
+relay(message as last)
+relay(message as move)
+relay(message as copy)   // a deliberate copy is a legal answer
 ```
 
-No intent error is needed when `last` would accept the same contract and produce
-the same source post-state. For example, a copy-only function has no
-terminal-aware alternative:
+There is no error when `as last` would call the same function and run the
+same operation. For example, a function that takes a loan has no version that
+would take the value:
 
 ```zax
 inspect final : ()(
-  value : Record readonly & copy
+  value : Record readonly loan &
 ) = {
 }
 
 inspect(record)
 ```
 
-Decorating this call would not change the selected function or source state. An
-explicit declaration stance is not upgraded.
+Writing a stance here would change neither which function runs nor what
+happens to `record`.
 
-Branches may contain separate path-terminal uses. Loop analysis may recognize
-more cases over time. Improved analysis produces new intent errors rather than
-silently selecting another user body. Destruction does not count as ordinary
-later use.
+A `return` builds its result from a variable, so returning a parameter at its
+last use follows the same rule: `return input` needs a stance when the input's
+type has, or lists in its `transfer` list, a `move` or `last` operation that
+`as last` would run.
+
+A chain of calls that return `self` is still a use of the variable it started
+from. When `prepare` returns `self`, `relay(message.prepare())` passes
+`message` itself to `relay`, so at `message`'s last use it needs a stance
+exactly as `relay(message)` does; see
+[`self` results carry the caller's variable](transfer-stances.md#self-results-carry-the-callers-variable).
+
+Inside a generic function, the rule is checked separately for each
+instantiation. A body that passes on `Integer` items needs no stance, but the
+same body instantiated with `Message` items does. The error message then names
+the generic function's line as the place to fix, and shows the call that
+created the instantiation.
+
+Each branch of an `if` can have its own last use. Later compilers may
+recognize more last uses inside loops; when they do, they report more errors,
+and never start calling different functions. Destruction at the end of a
+scope does not count as a use.
+
+The complete rule, including stances a type has reserved and keeping the
+default with `intent<implicit-stance-at-terminal-use>`, is explained in
+[when a stance must be written](transfer-stances.md#when-a-stance-must-be-written).
 
 If a number literal fits several overloads, ordinary source prefers an
 `Integer` parameter; source with unsigned intent prefers a `UInteger`
@@ -2732,6 +4046,60 @@ configure(value, option:)
 
 when both forms activate the same callable default.
 
+An empty variadic pack also counts as one omitted default.
+[Candidates with a variadic pack](#candidates-with-a-variadic-pack) shows how
+that decides between overloads.
+
+### Candidates with a variadic pack
+
+A variadic overload often sits beside fixed ones, such as a general `largest`
+next to a two-argument version. When the candidates otherwise match equally
+well, three rules decide between them.
+
+First, an argument bound to an ordinary parameter beats one absorbed into a
+pack. A fixed declaration accepts a strict subset of the call shapes the pack
+accepts, so it is the more specific choice:
+
+```zax
+largest final : (result : Integer)(first : Integer, second : Integer) = {
+}
+
+largest final : (result : Integer)(values ... : Integer) = {
+}
+
+myLargest := largest(1, 2)   // the two-parameter largest wins
+```
+
+Second, an empty pack counts as one omitted default, so a candidate that needs
+no pack wins:
+
+```zax
+show$ final : (First : type)()(first : First) = {
+}
+
+show$ final : (First : type, Rest ... : type)()(first : First, rest ... : Rest) = {
+}
+
+show(1)   // the first show wins: the second needs an empty pack
+```
+
+Third, a pack with a stated element type and no `$` list makes a non-generic
+candidate, even though the function is processed once per argument count. That
+candidate beats an equally good generic candidate. A call written with `$(...)`
+considers only generic candidates, so it never selects this one:
+
+```zax
+sum final : (result : Integer)(values ... : Integer) = {
+}
+
+sum$ final : (Items ... : isNumeric)(result : Integer)(items ... : Items) = {
+}
+
+myTotal := sum(1, 2)   // the sum without $ wins
+```
+
+[Variadics](variadics.md#choosing-between-overloads) has more examples.
+
 ### Expected results as a tie-breaker
 
 Result quality can break a tie only when:
@@ -2748,8 +4116,8 @@ another candidate's better result, provided its result remains viable.
 No tie is resolved by source, declaration, import, module, or generation order.
 An equal undominated set is an ambiguity error.
 
-Availability remains separate from match quality. A uniquely best bodyless,
-forbidden, unresolved generated-versus-existing, or otherwise unavailable
+Availability remains separate from match quality. A uniquely best forbidden,
+unresolved generated-versus-existing, or otherwise unavailable
 candidate produces an unavailable-operation diagnostic. Selection does not fall
 through silently to a weaker candidate.
 
@@ -2772,19 +4140,22 @@ implementation prototype + body
 ```
 
 A compatible visible prototype reuses that minted implementation. It does not
-reprocess the body, select different internal overloads, change internal
-scheduled assignment into open-ended assignment, or remint the callable.
+reprocess the body, select different internal overloads, change how the body
+builds or frees its results, or remint the callable.
 
 A generic differs. Its body is processed once for each distinct set of
 compile-time inputs, including each qualification of a worked-out type, and each
 resulting instantiation is its own minted implementation; see
-[generics](generics.md#when-code-is-processed-once-per-input).
+[generics](generics.md#when-code-is-processed-once-per-input). A variadic
+function is processed the same way, and
+[a function value for a variadic function](#a-function-value-for-a-variadic-function)
+explains what that means for function values.
 
 An exact prototype can select one member of an overload group:
 
 ```zax
 selected final : ()(
-  value : Document readonly &
+  value : Document readonly loan &
 ) = consume
 
 selected(document)
@@ -2812,6 +4183,35 @@ betterOperation final : (
 Calls through `betterOperation` use `result`, `expires`, its `#` permission, and
 `anotherConfiguredTimeout()`.
 
+Relabeling has one more effect. Because forwarded results
+[bind by label](#how-forwarded-results-find-their-parameters), new labels also
+change how results route for callers of the new prototype. Callers always route
+by the labels and [incidental](#incidental-labels) markings of the prototype
+they call through. A compatible implementation installed in a slot may use
+different labels or markings, but installing it never changes routing at a call
+site:
+
+```zax
+MyHandler :: type {
+  onResize : ()(width : Integer, height : Integer)   // the slot's visible prototype
+}
+
+resizeImpl final : ()(w : Integer, h : Integer) = {
+}
+
+measure final : (width : Integer, height : Integer)(shape : MyShape) = {
+}
+
+handler : MyHandler
+handler.onResize = resizeImpl        // compatible: same types and order; labels differ
+
+myShape : MyShape
+handler.onResize(measure(myShape))   // routes by the slot's labels, width and height
+```
+
+`resizeImpl` calls its parameters `w` and `h`, but the call goes through the
+slot, so `measure`'s results route by the slot's `width` and `height`.
+
 Compatibility is positional over ordered input and result slots. A visible
 prototype supplies a call-boundary contract around the unchanged implementation:
 
@@ -2826,12 +4226,10 @@ visible inputs/defaults
 The new prototype may:
 
 - relabel compatible slots;
-- replace call-boundary defaults; and
-- change caller result-acknowledgement policy;
-- change outward result transfer stance when the minted result can satisfy that
-  mapping; and
-- expose a scheduled raw result as open-ended, or an open-ended minted result as
-  scheduled, while preserving the minted body's internal cleanup behavior.
+- replace call-boundary defaults;
+- change caller result-acknowledgement policy; and
+- narrow a result's stance, so that callers may do less with it, as described
+  below.
 
 Relabeling may explicitly rename a corresponding exceptional outcome. The
 visible prototype must otherwise preserve each result's
@@ -2853,25 +4251,33 @@ It may not:
 - add, remove, discard, or change the category of an exceptional outcome; or
 - change operations already selected inside the body.
 
-For allocated raw results, presence and outward cleanup are separate:
+**A result's stance may only narrow.** A visible prototype may give a result a
+stance that lets callers do less with the value the body built, never more:
 
 ```zax
 implementation final : (
   result : MyValue * last = @
 )() = {
-  // Minted scheduled-result behavior.
 }
 
-manualResult final : (
-  result : MyValue * last = @<
-)() = implementation
+narrowed final : (result : MyValue * last = @)() = implementation   // fine: the same stance
+
+widened final : (result : MyValue * copy = @)() = implementation
+// error: a copy pointer can't own the allocation the body built; if it could,
+// copies of it could free the allocation twice
 ```
 
-The alias is compatible: both contracts provide and produce a definitely present
-pointer. The minted body retains its scheduled replacement behavior, while the
-visible boundary leaves final cleanup to `manualResult`'s caller.
+- **Narrowing is safe:** callers may do less with a value the body built for
+  them. A `copy` result may be presented as `move` or `last`.
+- **Widening is unsafe:** turning a `MyValue * last` result into
+  `MyValue * copy` would make an owning pointer copyable, so the allocation
+  could be freed twice.
+- **To or from `loan` is not allowed:** a `loan` result must be built directly
+  into the caller's variable, and a visible prototype can't change how the body
+  builds it.
 
-`@` and `@!` are incompatible in either direction:
+Allocation presence follows the same reasoning. `@` and `@!` are incompatible
+in either direction:
 
 ```zax
 maybeEntry final : (
@@ -2883,14 +4289,10 @@ maybeEntry final : (
 Conversely, an implementation minted with `@!` may return vacancy, so an alias
 using `@` would overpromise presence to callers.
 
-Changing outward stance does not alter internal stance-driven behavior already
-minted into the body. The boundary change is legal only when the produced result
-can satisfy it. In particular, exposing a scheduled raw result as explicit
-`copy` retains producer cleanup and therefore supports only lifetime-safe
-borrowed uses unless a caller restates `last` or proves another owner.
-
 If entering the original body requires executable adaptation, write a wrapper or
-lambda.
+lambda. The one exception is the compiler-generated glue that binds a fixed
+prototype to one processing of a
+[variadic function](#a-function-value-for-a-variadic-function).
 
 Composition `via` is different from an ordinary compatible-prototype alias. The
 declaration explicitly names a contained target, so its thin adapter may adjust
@@ -2906,10 +4308,10 @@ declaration is ambiguous rather than choosing by source order or implementation
 preference. An exact private helper can make that choice explicit:
 
 ```zax
-startExact private final : ()(fuel : Fuel readonly &) =
+startExact private final : ()(fuel : Fuel readonly loan &) =
   via engine.start
 
-start final : ()(tank : Tank readonly &) =
+start final : ()(tank : Tank readonly loan &) =
   via startExact
 ```
 
@@ -2924,11 +4326,11 @@ its provenance mechanism explicit:
 
 ```zax
 // The selected contract proves this result origin.
-knownOwner final : (result : Car &)() =
+knownOwner final : (result : Car loan &)() =
   via engine.selectedPeer
 
 intent<redundant-outer-tracking>{
-  possibleOwner final : (result : Car & ?)() =
+  possibleOwner final : (result : Car loan & ?)() =
     tracked via engine.selectedPeer
 }
 ```
@@ -2938,20 +4340,22 @@ If the programmer deliberately preserves the optional tracked contract despite
 that proof, the complete declaration requires
 `intent<redundant-outer-tracking>`.
 
-Without selected-contract proof, the checked and asserted forms instead remain:
+Without selected-contract proof, the checked and claimed forms instead remain:
 
 ```zax
-possibleOwner final : (result : Car & ?)() =
+possibleOwner final : (result : Car loan & ?)() =
   tracked via engine.selectedPeer
 
-assertedOwner final : (result : Car &)() =
-  unsafe via engine.selectedPeer
+safe<exact-origin>{
+  claimedOwner final : (result : Car loan &)() =
+    via engine.selectedPeer
+}
 ```
 
 `tracked via` selects the checked optional mapping and requires the applicable
-`outer tracked` capability. `unsafe via` is the programmer's unchecked
-non-optional provenance assertion. Compiler-private proof cannot require the
-intent acknowledgement or change either portable form. `= existing` cannot
+`outer tracked` capability. Ordinary `via` inside `safe<exact-origin>{...}` is
+the programmer's non-optional provenance claim. Compiler-private proof cannot
+require the intent acknowledgement or change either portable form. `= existing` cannot
 silently discover a mapping that needs tracked outer-result work. Complete
 redundancy and cost behavior belongs to
 [Zax composition](composition.md#deliberately-retaining-redundant-tracking).
@@ -2964,7 +4368,7 @@ Engine :: type {
   reset final : ()() = {
   }
 
-  reset final : ()(profile : Profile readonly &) = {
+  reset final : ()(profile : Profile readonly loan &) = {
   }
 }
 
@@ -3011,6 +4415,34 @@ capturing default may still require representation.
 This is a programmer-visible compatibility and cost model, not a promise of one
 backend mapping or byte-for-byte generated code.
 
+### A function value for a variadic function
+
+Suppose you want to store `sum` in a variable or pass it as a callback. A
+variadic function is processed once per argument count, or once per type list
+when its element types vary, so there is no single function value to take. A
+fully typed function value picks one processing by mapping its own parameters
+onto the pack:
+
+```zax
+sum final : (result : Integer)(values ... : Integer) = {
+}
+
+pickSum : (result : Integer)(first : Integer, second : Integer) = sum
+myTotal := pickSum(1, 2)   // calls sum's two-item processing
+```
+
+`pickSum` has two parameters, so it binds the processing of `sum` that takes
+two items. Its labels `first` and `second` differ from `sum`'s parameter label
+`values`, and that difference is handled by the ordinary compatible-prototype adaptation described
+above.
+
+Binding may also need compiler-generated adaptation, such as glue between that
+processing's calling convention and the fixed prototype. The assignment is
+supported either way. Any glue is a cost, and tools should be able to show it.
+
+[Variadics](variadics.md#lambdas-and-function-values) covers variadic lambdas
+and `varying` callback slots.
+
 ## Temporary lifetime and call completion
 
 The synchronous completion boundary includes:
@@ -3029,21 +4461,25 @@ A temporary bound to a reference parameter survives through that boundary:
 inspect(makeBuffer())
 ```
 
-If `inspect` receives `Buffer readonly &`, the temporary remains live throughout
-`inspect`.
+If `inspect` receives `Buffer readonly loan &`, the temporary remains live
+throughout `inspect`.
 
-A directly constructed compiler-managed unnamed by-value temporary has
-structurally known destruction after its one complete consumer. It inherently
-offers `last`:
+A temporary value built directly in an expression has no name, so it is
+destroyed right after the one call that uses it. It is therefore treated as if
+written `as last`:
 
 ```zax
 result := (: Source).get()
 ```
 
-If `get` has an exact `last` receiver variant, that variant may be selected.
-This is not analysis-dependent upgrading of a named value. A named receiver uses
-its declaration stance, and a programmer can restate another stance on the
-temporary explicitly.
+If `get` has a version with a `last` receiver, that version may be used. The
+unnamed `Source` cannot be used again after this call, so nothing is hidden
+from the reader; this is not the compiler guessing that a named variable is
+finished. A named receiver with no stance written counts as `copy` where it
+allows a copy and is otherwise lent; taking from it needs a written stance, as
+in `(value as last).get()`. A stance declared on the variable limits which
+stances you may write, but is never applied for you. You can also write a
+different stance on the temporary explicitly.
 
 This does not permit a reference into the temporary to escape:
 
@@ -3254,16 +4690,42 @@ Invocation diagnostics should distinguish:
 - invocation of a provably unavailable function value;
 - a type-qualified call to a non-`once` function;
 - `?_` in a non-`once` bound function;
-- a receiverless type call whose synthesized `copy` receiver cannot select the
-  declaration;
+- a receiverless type call that can't use any version, because the type's
+  pinned Nothing instance can only be lent and every version declares a
+  receiver stance;
 - trapping or unprepared Nothing access through `_`;
 - unknown parameter or result labels;
 - label-versus-declaration intent errors;
 - duplicate parameter, source-result, or destination mapping;
+- a collision in which two forwarded results, or a forwarded result and an
+  explicit label, supply one parameter, shown for each candidate it made not
+  viable;
+- a single result whose declared label names a different unfilled parameter;
+- a value supplied to a significant parameter without showing its name,
+  including a computed value, a conversion, an incidental result label, or a
+  significant pack filled without its label;
+- a result-pack label that names an ordinary parameter rather than a pack;
+- an unconsumed forwarded result that is not discardable, including an
+  unconsumed pack item;
+- a runtime-length source expanded with `from` into inputs;
 - exhausted or invalid positional cursors;
 - omitted parameters without declared defaults;
 - declared-default omission versus explicit type-default expressions;
-- argument, receiver, result, qualification, or transfer mismatch;
+- argument, receiver, result, qualification, or transfer mismatch, including a
+  call whose stance is weaker than a parameter's `via` or a reference's stance
+  requires;
+- `via` on a reference parameter, a reference result, or a receiver, or
+  `via loan`;
+- a reference parameter or reference result with no stance written;
+- a `loan` result received by a variable that isn't declared `loan`;
+- a `return` whose stance is weaker than the result's `via`;
+- a borrowing raw pointer parameter or result initialized with `= @`;
+- a compatible prototype that widens a result's stance or changes it to or
+  from `loan`;
+- a call with no stance where both a loan overload and a by-value overload
+  fit;
+- a `self` result written with a stance, qualifiers, or `*`, or a `return`
+  in such a function that does not return `_`;
 - zero results in a value-required context;
 - several mandatory results forced into one expression;
 - parenthesized expression mode where mapping was intended;
@@ -3283,13 +4745,14 @@ Invocation diagnostics should distinguish:
   or fail to converge;
 - incomparable undominated candidates;
 - a uniquely best but unavailable candidate;
-- use after an earlier `move` or `last`;
+- use of a variable after `as last` without `intent<terminal-source-reuse>`;
 - a reference escaping a temporary;
 - redundant explicit continuation; and
 - contradictory continuation indentation.
 
 When candidates map source differently, diagnostics should show the
-candidate-specific input and result mapping rather than only list signatures.
+candidate-specific input and result mapping rather than only list signatures,
+including which forwarded results bound by label and which took positions.
 
 When result context participates, diagnostics should show the explicit expected
 shape and why each candidate is exact, same-family compatible, incompatible,
@@ -3306,6 +4769,10 @@ Programmers must be able to discover:
 - hidden declared-default work;
 - copies, moves, `last`, references, pointers, and temporary extension;
 - indirect function-value calls;
+- compiler-generated glue that binds a fixed function value to one processing
+  of a variadic function;
+- each processing of a variadic function, one per distinct argument count or
+  type list used;
 - type-qualified `once` calls without receiver evaluation;
 - instance-qualified `once` calls with ordinary once-only receiver evaluation;
 - environments retained for closures or default expressions;
@@ -3369,6 +4836,19 @@ Even deterministic selection cannot prevent every API evolution hazard:
 - adding a more specific overload may change the selected body;
 - adding a default may make another candidate viable;
 - renaming a parameter or result label breaks labeled callers;
+- renaming a parameter or result label can also reroute forwarded results: a
+  result that matched a parameter by label may fall to a position, or start
+  matching a different parameter;
+- adding a labeled result to a producer can make it collide with an explicit
+  label or another forwarded result at existing call sites, making that
+  candidate not viable;
+- adding or removing `[<label=incidental>]` on a visible prototype changes
+  routing and single-result intent errors at call sites written against that
+  prototype, without changing its types;
+- marking a parameter `[<label=significant>]` makes existing calls that supply
+  it without its name into errors, while removing the marking never breaks a
+  call; renaming a significant parameter breaks every caller that showed the
+  old name;
 - reordering parameters or results changes positional cursors;
 - changing result arity or discardability changes mappings;
 - adding, removing, renaming, or reclassifying an exceptional outcome changes
@@ -3386,6 +4866,9 @@ Even deterministic selection cannot prevent every API evolution hazard:
 - changing a result type's default-constructibility changes `return #` validity;
 - changing transfer or qualification requirements changes viability, cost, and
   post-call source availability;
+- adding a `copy` receiver version to a type can change which version an
+  existing call with no stance uses, on a value that allows copies; a `copy`
+  version can't change the caller's value, so the caller's code stays correct;
 - adding or removing parentheses can change expression mode versus mapping; and
 - adding or removing `once` changes whether a type-qualified call is available
   and whether one declaration is shared across instances.
@@ -3407,6 +4890,8 @@ Later work must preserve:
 - result slots without mandatory default-construction cost;
 - complete ordinary-success or one-exceptional-outcome completion;
 - the distinction between one expression and a result sequence;
+- one routing rule wherever forwarded results meet inputs, in which a name the
+  caller chose never routes;
 - explicit result mapping and deterministic cursors;
 - visible-prototype-controlled pre-body result construction,
   implementation-controlled body and return construction, caller-visible
@@ -3433,13 +4918,15 @@ The following remain explicit future work:
   `move`, reference, pointer, and `last`;
 - complete closure layout, raw function-pointer ABI, and mutually recursive
   callable-family forwarding;
-- variadics, partial application, composition, chaining, and split/combine
-  transforms;
+- partial application, composition, and split/combine transforms;
 - complete ownership, moved-from state, returned aliases, and destruction order;
 - async, cancellation, executors, and concurrency;
 - runtime value-polymorphic predicates and hidden `mutator` access;
-- anonymous/private parameter and result labels;
+- parameter and result labels that are anonymous or private to a declaration,
+  as distinct from a label that carries no routing meaning, which can already
+  be marked [incidental](#incidental-labels);
+- [significant](#significant-labels) result labels, which would require a
+  result to be consumed by its label, for when a producer needs them;
 - label aliases and complete reflection metadata;
-- explicit promotion of several results into one structural value;
 - formal grammar, diagnostic identifiers, ABI, and conformance; and
 - compiler lowering and representation.

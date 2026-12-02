@@ -67,7 +67,7 @@ generateSomething1 final [<execute=generate>] : (result : String)(...) = {
 generateSomething2 final [<execute=delegate>] : (
     result : String
 )(
-    inputs : String[]
+    inputs : String readonly loan[]
 ) = {
     // this specific form of `delegate` causes each value passed into the string
     // to not be resolved and the output string result is parsed into tokens
@@ -163,7 +163,7 @@ A `[<synchronous>]` and `[<asynchronous>]` directive are mutually exclusive and 
 
 ````zax
 MyType :: type {
-    value1 : Integer * = @
+    value1 : Integer * last = @
 }
 
 func final : ()(myType : MyType) promise [<synchronous>] = {

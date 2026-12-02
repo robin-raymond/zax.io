@@ -7,7 +7,7 @@
 | Applies To | Concerns that cross several owners and must survive numbered-work archival |
 | Owns | An indexed, live list of cross-cutting audit entries, each with a concern, why local review misses it, likely owners, resolution criteria, activation pressure, current constraints, and eventual disposition; the durable-queue purpose, future-agent workflow, add/do-not-add criteria, and retirement model |
 | Does Not Own | Accepted language design, a miscellaneous design dump, ordinary local TODOs, or competing authority over any concept owner |
-| Source / Provenance | Work item `007` promotion and its corrective promotion; work item `012` optional legacy disposition; work items `032` and `034` entries |
+| Source / Provenance | Work item `007` promotion and its corrective promotion; work item `012` optional legacy disposition; work items `032` and `034` entries; work item `041` category-example entry |
 
 ## Purpose
 
@@ -204,6 +204,52 @@ Each entry preserves:
   periodic teaching sweep.
 - **Current constraints.** Examples must be as short as possible but no shorter
   than the behavior being taught; a known compile error must be marked in code.
+- **Disposition.** Open.
+
+### A prerequisite map for concepts
+
+- **Concern.** A reader, human or agent, needs to know which concepts a
+  concept depends on before reading it. Today that knowledge exists only
+  implicitly, in links and in prerequisites each owner repeats. An agent that
+  misses one reads a later section wrongly.
+- **Representative example.** Understanding a slice parameter such as
+  `values : Integer loan[]` requires references and their stances, which
+  require owners and borrowers, which require what a stance says may be built
+  from a value. Nothing lists that chain; a reader reaching
+  [arrays and slices](../../language/arrays-and-slices.md) first has to find
+  it by following links.
+- **Why local review misses it.** Each owner can teach its own prerequisites
+  well while no document shows the dependency order across all of them.
+- **Likely owners.** [Language-design terms](../../language/terms.md) or a new
+  router, with criteria owned by
+  [documentation architecture](../documentation.md).
+- **Resolution.** A map, for each concept, of the concepts it depends on,
+  usable as a reading order, kept consistent with the owners.
+- **Activation pressure.** The documentation clean-up after the main
+  specification is done, or primer work in
+  [learning routes](learning-routes.md).
+- **Current constraints.** The map routes; it does not define concepts, which
+  stay with their owners.
+- **Disposition.** Open.
+
+### `terms.md` carries too much code
+
+- **Concern.** [Language-design terms](../../language/terms.md) is a lookup
+  document, but many entries teach behavior with code that their owners
+  already teach. Lookup is easier when an entry defines the term in words and
+  links to the owner that teaches the code.
+- **Representative example.** An entry such as "Declared stance" includes a
+  worked example and several rules that [transfer
+  stances](../../language/transfer-stances.md#declaring-stances) owns; a
+  definition in words plus that link would serve a reader looking the term up.
+- **Why local review misses it.** Each entry is accurate where it stands; the
+  weight shows only when the glossary is read as a whole.
+- **Likely owners.** `terms.md`, with the owners its entries link to.
+- **Resolution.** Each entry defines its term in words and links to the owner
+  that teaches it, keeping code only where it explains the term best.
+- **Activation pressure.** The documentation clean-up after the main
+  specification is done.
+- **Current constraints.** Code stays where it is the clearest definition.
 - **Disposition.** Open.
 
 ### Numbered-work provenance in current owners
@@ -427,6 +473,141 @@ Each entry preserves:
 - **Current constraints.** Current owners describe reservation of a
   programmer-supplied form as a source-compatibility event. They do not promise
   that it cannot occur.
+- **Disposition.** Open.
+
+### Keywords written as ordinary words
+
+- **Concern.** Teaching text uses words that are also keywords, such as
+  `copy`, `move`, `last`, `deep`, `loan`, `final`, and `readonly`, sometimes
+  as the keyword and sometimes as an ordinary English word, and often without
+  backticks when the keyword is meant. A reader cannot tell "a copy" in plain
+  English from "the `copy` stance".
+- **Representative example.** "A by-value parameter with no stance … behaves
+  exactly like one declared copy" should read "declared `copy`"; "the
+  original is a copy" stays plain.
+- **Why local review misses it.** Each promotion fixes the sections it changes;
+  the pattern runs through every owner.
+- **Likely owners.** Every current `language/` owner.
+- **Resolution.** Each keyword meant as a keyword is in backticks, and plain
+  English uses are worded so they cannot be read as the keyword.
+- **Activation pressure.** The final teaching review before a specification,
+  or a teaching-refresh work item.
+- **Current constraints.** `construction-and-destruction.md` was swept in work
+  item 038; other owners were not.
+- **Disposition.** Open. Provenance: work item 038 review.
+
+### Unfinished-syntax markers
+
+- **Concern.** Current owners mark some syntax as not final, for example "The
+  exact spelling of a stance after a type such as `Items` is not final" in
+  variadics and transfer stances. Each such marker is a promise that must be
+  resolved before the language is complete.
+- **Why local review misses it.** Markers are written in the owner that met
+  the question and are easy to forget.
+- **Likely owners.** Every current `language/` owner.
+- **Resolution.** Every "not final", "not settled", or "illustrative" marker
+  in current owners is either resolved or tracked by a live future-work owner.
+- **Activation pressure.** The final review before a specification.
+- **Current constraints.** Work item 043 added one marker: the spelling of the
+  `is fulfilled` test, shared by hook points in partials and optional roles in
+  contracts.
+- **Disposition.** Open. Provenance: work item 038 review.
+
+### Undefined canonical orders
+
+- **Concern.** The principle that the compiler enforces one canonical order for
+  lists of modifiers and clauses applies only where an order is defined. Some
+  lists, such as the words on one indirection layer or the clauses of an
+  identity declaration, may not yet have one.
+- **Why local review misses it.** Each owner defines its own lists.
+- **Likely owners.** [Principles](../../language/principles.md) and every owner
+  that defines a list of modifiers or clauses.
+- **Resolution.** Every such list has a defined order in its owner.
+- **Activation pressure.** The final review before a specification, or a
+  construct's own review.
+- **Current constraints.** Defined orders: transfer stances
+  (`loan copy move last deep`); `transfer` before `seal` in a type
+  definition; and the declaration-name side of a member declaration
+  (composition words, `private`, role form, `final` or `varying`, pliability,
+  `static` or `dynamic`, then `fulfill` or `partial`), defined in
+  [qualifiers](../../language/qualifiers.md#canonical-ordering) during work
+  item 043. Words after `+++` remain open, as the entry on that order records.
+- **Disposition.** Open. Provenance: work item 038 review.
+
+### "Automatic fix" language
+
+- **Concern.** The language defines errors, not fixes. A compiler may offer to
+  repair source, but the language does not promise it. Text such as "an error
+  with an automatic fix" turns a tool behavior into language design.
+- **Likely owners.** Every current `language/` owner.
+- **Resolution.** No owner promises automatic fixes; diagnostics owners may
+  describe what a message should suggest.
+- **Activation pressure.** The final review before a specification.
+- **Current constraints.** Removed from `principles.md` and
+  `construction-and-destruction.md` in work item 038.
+- **Disposition.** Open. Provenance: work item 038 review.
+
+### Owners that contradict themselves
+
+- **Concern.** A cold reader found two current owners that state a rule and,
+  nearby, its opposite. The design question in each has to be answered before
+  the text can be fixed:
+  - `language/qualifiers.md`, "Defaults and resolution": "These defaults are
+    the same everywhere. No directive or source context changes them." A few
+    paragraphs later: "If `immutable` and `writable` are configured
+    simultaneously as defaults … allows a project to force an explicit choice
+    in selected contexts." Can qualifier defaults be configured, or is that a
+    lint?
+  - `language/casting.md`: "Writing your own `as`" shows a working destination
+    constraint (`DestinationType : isTemperature`), while "Your types and the
+    language's scalars" says a partial `as` becomes practical "only once a
+    declaration can restrict its destination type", and "Boundaries and
+    maturity" lists "restricting which destination types one `as` declaration
+    accepts" as future work. What is still missing, if anything?
+- **Why local review misses it.** Each owner was reviewed for the concern its
+  work item changed; the contradictory passages lay outside that concern.
+- **Likely owners.** Qualifiers; conversions and casts; generics for the
+  constraint question.
+- **Resolution.** Each contradiction is decided and the owner says one thing.
+- **Activation pressure.** Any review of qualifier defaults, `as`
+  declarations, or partials adding conversions.
+- **Current constraints.** None.
+- **Disposition.** Open. Provenance: work item 039 cold read, 2026-11-22.
+
+### Every `intent`, `safe`, and `unsafe` category has an example
+
+- **Concern.** Each category in the
+  [intent registry](../../language/intent-acknowledgements.md#current-category-registry)
+  and the [safety category table](../../language/safety-and-analysis.md#current-categories),
+  and each `unsafe` operation, needs at least one example showing why the
+  situation arises and how it is resolved, with the fix that needs no marker
+  shown first where one exists. Without one, a reader cannot form a mental
+  model of when the category applies.
+- **Representative example.** The safety owner now pairs every safety
+  category with an example of this shape:
+
+  ```zax
+  oldValue : MyValue & = optional.
+  opaqueObserve(oldValue)                // might keep oldValue somewhere
+  reset optional                         // error: a retained alias would see the ended value
+  safe<replacement-alias>{ reset optional }   // you vouch opaqueObserve keeps nothing
+  ```
+
+  The intent registry lists categories by name and meaning; whether each
+  linked owner shows an example has not been checked.
+- **Why local review misses it.** Categories are defined in the registries but
+  taught in many domain owners; a review of one owner cannot see whether every
+  registry entry is illustrated somewhere.
+- **Likely owners.** Intent acknowledgements, safety and analysis, and every
+  domain owner a registry entry links to; casting, qualifiers, pointers, and
+  enums for the `unsafe` operations.
+- **Resolution.** Every registry entry and `unsafe` operation links to an
+  example in its owner, and missing examples are written.
+- **Activation pressure.** Any change to a registry, any new category, or the
+  next teaching-debt refresh of safety-related owners.
+- **Current constraints.** Examples follow the example obligations in the
+  documentation architecture: an inline `// error` comment where code is
+  rejected, and the fix without a marker before the marker.
 - **Disposition.** Open.
 
 ## Activation and retirement

@@ -232,10 +232,15 @@ Ordinary origin and lifetime proof must establish that every borrowed place
 still exists and contains a complete resident instance when disposal occurs.
 Borrowing does not extend the target's owning life path.
 
-Explicit qualification and transfer syntax keeps its ordinary meaning. A stance
-such as `move` offers a transfer posture to the applicable consumer; `using`
-does not reinterpret the spelling as proof that a transfer or new ownership
-occurred.
+Qualifiers and stances keep their usual meaning. A stance written at a use,
+such as `as move`, says what that use allows, and a stance declared on an
+entry, as in `resource : Resource move`, is a requirement on later transfers
+from it. Writing `as move` on a `using` entry does not by itself move anything
+or change who owns the resource; only a function or constructor that
+receives the value can do that. The automatic `dispose` call treats the entry
+like any other call that writes no stance: it uses the version of `dispose`
+with no receiver stance, which takes a loan, as in the examples below, and
+otherwise a `copy` version.
 
 ### Optional values
 
@@ -274,7 +279,9 @@ using (
 ```
 
 If `acquirePair()` produces two results, the flattened enrollment order is its
-first result, its second result, then `externalResource`.
+first result, its second result, then `externalResource`. Result labels play no
+part here. A resource list has no parameters for them to match, so a label
+matters only when an entry names it, as in the named captures below.
 
 A structured pair is one result and therefore one enrolled receiver. `using`
 does not descend into its members automatically.

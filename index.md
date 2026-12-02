@@ -25,8 +25,8 @@ producing them.
   anonymous identity, stored members, type-body organization, self-reference,
   completion, lifecycle handoffs, and `outer tracked` integration.
 - Read [Zax unions](language/unions.md) for untagged offset-zero lenses,
-  passive/all-bit-safe overlays, jagged storage, and explicit unsafe lens
-  responsibility.
+  passive/all-bit-safe overlays, jagged storage, and explicit `safe<...>` lens
+  claims.
 - Read [Zax variants](language/variants.md) for absent or named-present managed
   payloads, contained reconstruction with `.=` and reset, checked access,
   transfer, and alternative selection.
@@ -39,6 +39,9 @@ producing them.
 - Read [Zax composition](language/composition.md) for named containment, data
   publication through `own`, expected-type projection through `preferred`,
   behavior exposure, abstract fulfillment, and outer casting.
+- Read [Zax contracts](language/contracts.md) for one implementation that
+  works with many types: contract declarations, taking them on, static and
+  dynamic dispatch, passing contracts to functions, and `satisfies`.
 - Read [Zax partials](language/partials.md) for adding operators, functions,
   and state to types you did not write, visibility grants, `seal` categories,
   added storage and its lifecycle, and hook points.
@@ -55,9 +58,10 @@ producing them.
 - Read [Zax qualifiers](language/qualifiers.md) for place replacement, value
   mutability, access capabilities, defaults, indirection, and unsafe escape
   behavior.
-- Read [Zax transfer stances](language/transfer-stances.md) for why `copy`,
-  `deep`, `move`, and `last` exist; how source and receiver intent select
-  consumers; and how source state changes.
+- Read [Zax transfer stances](language/transfer-stances.md) for what `loan`,
+  `copy`, `deep`, `move`, and `last` say may be built from a value; what owners
+  and borrowers may write; how a stance written at a call selects a function;
+  and how source state changes.
 - Read [Zax lifetimes and references](language/lifetimes-and-references.md) for
   life paths, instance places, fixed reference binding, replacement, borrowing,
   escape, and capture.
@@ -66,14 +70,16 @@ producing them.
   compiler-provided/trapping/custom Nothing policies, and unchecked access
   boundaries.
 - Read [Zax pointers, allocation, and arenas](language/pointers-and-arenas.md) for
-  declaration-bound allocation, raw and managed ownership, allocation policy,
-  control blocks, reset, collection, and arena behavior.
+  declaration-bound allocation, borrowing and owning raw pointers, stances on
+  pointed-to values, managed ownership, allocation policy, control blocks,
+  reset, collection, and arena behavior.
 - Read [Zax execution context](language/execution-context.md) for the per-thread
   `___` context, its application-wide shape, replacement, and context-provided
   default arenas.
 - Read [Zax safety and analysis](language/safety-and-analysis.md) for safe
-  guarantees, compiler proof, narrow unsafe responsibility, contract evolution,
-  and lint boundaries.
+  guarantees, compiler proof, narrow `safe<...>` claims and `unsafe`
+  responsibility, asking a compiler to verify a claim, contract evolution, and
+  lint boundaries.
 - Read [Zax function invocation](language/function-invocation.md) for ordinary
   calls, arguments, defaults, results, result routing, and callable selection.
 - Read [Zax exceptional result flow](language/except.md) for success versus
@@ -90,7 +96,8 @@ producing them.
   same-storage replacement, and destruction.
 - Read [Zax arrays and slices](language/arrays-and-slices.md) for fixed and
   resizable arrays, array expressions, usable capacity, storage strategies,
-  indexing, slicing, element places, joining, and traversal.
+  indexing, slicing, element and slice stances, `take`, element places,
+  joining, and traversal.
 - Read [Zax `using`](language/using.md) for
   parenthesized `using` resource lists, structural `dispose`, disposal and
   destruction order, and explicit disposal bypass.
@@ -148,6 +155,9 @@ producing them.
   and types, compile-time parameters, how arguments are worked out,
   constraints and `requires`, specializations, extension across modules, and
   instantiation identity.
+- Read [Zax variadics](language/variadics.md) for functions that accept any
+  number of arguments: declaring, calling, walking, counting, passing on, and
+  transforming packs, result and local packs, overloads, and variadic lambdas.
 - Read [Zax compiler directives](language/compiler-directives.md) for what a
   `[<...>]` directive is, where it attaches, directive ranges, deprecation,
   source mapping, and the directive catalog.
@@ -166,6 +176,7 @@ producing them.
 - [Variants](language/variants.md)
 - [Namespaces and modules](language/namespaces-and-modules.md)
 - [Composition](language/composition.md)
+- [Contracts](language/contracts.md)
 - [Partials](language/partials.md)
 - [Identity types](language/identity-types.md)
 - [Structural shapes and compatibility](language/structural-shapes-and-compatibility.md)
@@ -203,6 +214,7 @@ producing them.
 - [Endianness](language/endianness.md)
 - [Compile-time code](language/compile-time-code.md)
 - [Generics](language/generics.md)
+- [Variadics](language/variadics.md)
 - [Compiler directives](language/compiler-directives.md)
 - [Language-design terms](language/terms.md)
 
@@ -217,7 +229,6 @@ semantics remain non-authoritative until individually reviewed and promoted.
   owned by [Zax integers](language/integers.md),
   [literal source and operators](language/literal-source-and-operators.md), and
   [strings and characters](language/strings-and-characters.md)
-- [Variadic functions](variadic.md)
 - [Flow control](flow-control.md) — legacy value-polymorphism input;
   current ordinary flow and runtime selection are owned by
   [core flow control](language/core-flow-control.md) and

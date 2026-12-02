@@ -6,7 +6,7 @@
 | Audience | Human developers and tooling looking up recognized operator source forms |
 | Applies To | Exact forms, fixity, precedence, association, reservation, and domain routing; not type-specific result semantics or a formal grammar |
 | Implementation State | Not established by this repository |
-| Owns | The closed symbolic and circumfix catalogs; exact language-defined phrase forms, including transfer-stance restatement, protected presence/reset/liveness, complete and wrapper-owned reconstruction `.=` forms, callable binding-kind and composition/chaining forms, opaque type probe/transfer, strong-count and allocation-root queries, cursor protocol, array capacity queries, iterable count, outer-cast and `inner` forms, `unsafe cast` source roles, and pointer-to-integer conversion; implicit literal-source adjacency, explicit merge `<\|>`, value join `<+>`, and array compound join `<+>=`; array range/splice components; reserved allocation-initializer tokens; precedence and association; protected-form classification; compact protected-domain availability; generated immediate-underlying and enum forms; call/index/splice recognition; and deferred/unavailable forms |
+| Owns | The closed symbolic and circumfix catalogs; exact language-defined phrase forms, including transfer-stance restatement, protected presence/reset/liveness, complete and wrapper-owned reconstruction `.=` forms, callable binding-kind and composition/chaining forms, opaque type probe/transfer, strong-count and allocation-root queries, cursor protocol, array capacity queries, iterable and variadic pack count, outer-cast and `inner` forms, `unsafe cast` source roles, and pointer-to-integer conversion; implicit literal-source adjacency, explicit merge `<\|>`, value join `<+>`, and array compound join `<+>=`; array range/splice components; reserved allocation-initializer tokens; precedence and association; protected-form classification; compact protected-domain availability; generated immediate-underlying and enum forms; call/index/splice recognition; and deferred/unavailable forms |
 | Does Not Own | Complete transfer semantics ([transfer stances](transfer-stances.md)); shared operator/callable selection ([operators](operators.md), [function invocation](function-invocation.md)); phrase use and presentation ([operator phrases](operator-phrases.md)); literal declarations, payloads, merge, and required compile-time execution ([literal source and operators](literal-source-and-operators.md)); string/character join domains ([strings and characters](strings-and-characters.md)); complete [iteration and cursor behavior](iteration.md); uncommitted integer behavior ([integer literals and realization](integer-literals.md)); or cohesive type-specific behavior such as [structural shapes and compatibility](structural-shapes-and-compatibility.md), [composition](composition.md), [optional values](optional-values.md), [integer operations](integer-operator-catalog.md), [fixed-point scalars](fixed-point-scalars.md), [floating-point scalars](floating-point-scalars.md), [identity types](identity-types.md), [enums](enums.md), and [endianness](endianness.md) |
 | Source / Provenance | Legacy [basics](../basics.md) operator evidence, refined against current operator, phrase, mixfix, integer, identity, and endian design |
 
@@ -43,20 +43,20 @@ Zax recognizes:
 | Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=`, `<=>` |
 | Logical | `!`, `&&`, `\|\|`, `^^`, `logical nand`, `logical nor`, `logical xnor` |
 | Bitwise | `~`, `&`, `\|`, `^`, `&~`, phrases, counts, masks, shifts, and rotations |
-| Presence and lifecycle | `?value`, `value.`, `value .= source`, `liveness probe value`, `strong count probe value`, `value is allocation root`, `binding kind of value`, `reset value`, `vacate value`, `unsafe vacate value`, `last value`, `move value` |
+| Presence and lifecycle | `?value`, `value.`, `value .= source`, `liveness probe value`, `strong count probe value`, `value is allocation root`, `binding kind of value`, `reset value`, `vacate value`, `unsafe vacate value`, `last value`, `move value`, `take values[range]`, `last values[range]` |
 | Conversion/admission | `as`, `narrowing as`, `from`, `optional from`, `narrowing from`, `unchecked from`, `unsafe from`, `pointer as UPointer` |
-| Container and member navigation | `outer cast`, `tracked outer cast`, `unsafe outer cast`, `inner` |
+| Container and member navigation | `outer cast`, `tracked outer cast`, `inner` |
 | Structural compatibility | `as shape`, `as flattened shape`, `as layout`, `as flattened layout`, safe/unsafe coercive `as`, `anchor` |
 | Unchecked reinterpretation | `unsafe cast` |
 | Structural mapping | `>-`, `-<`, `-<>-`, with result-routing and `reshape` integration |
-| Transfer stance | `value as copy`, `value as deep`, `value as move`, `value as last` |
+| Transfer stance | `value as loan`, `value as copy`, `value as move`, `value as last`, `value as deep` |
 | Callable flow | Composition `>|>`, reshape composition `>|> reshape >|>`, and immediate chaining `|>` |
-| Opaque lifetime | `value is type Type` and `unsafe transfer (value as last)` |
+| Opaque lifetime | `value is type Type` |
 | Literal source/value | Source merge `<\|>` and value join `<+>` |
 | Mutation | Compounds including array `<+>=`, increment/decrement, `~=`, and exact phrase mutations |
 | Circumfix | `\|value\|`, `\|?value\|`, `\|!value\|`, `\|\|value\|\|` |
 | Delimited/multi-part | Call, index, splice, and [mixfix](mixfix-operators.md) forms |
-| Allocation initializer | `@`, `@!`, `@<`, `@!<`, with optional attached `@{...}` policy |
+| Allocation initializer | `@`, `@!`, with optional attached `@{...}` policy |
 
 A type may overload a recognized form where its operand domain remains open.
 Declarations cannot invent arbitrary punctuation or assign another precedence.
@@ -150,6 +150,24 @@ myCombined := myCustomLeft + myCustomRight
 
 Several results do not become an implicit tuple or anonymous structure. Shared
 result routing belongs to [Zax function invocation](function-invocation.md).
+
+A built-in operator's result label is
+[incidental](function-invocation.md#incidental-labels). A built-in result used
+as a call input therefore binds by position and never raises the single-result
+intent error, even next to a parameter named `result`:
+
+```zax
+record final : ()(total : Integer, result : Integer) = {
+}
+
+myLeft := 2
+myRight := 3
+myResult := 10
+record(myLeft + myRight, myResult)   // the sum fills total by position
+```
+
+A programmer-declared operator follows the labels and markings in its own
+declaration.
 
 ## Protected domains
 
@@ -501,6 +519,7 @@ The mapping-bound protected forms are:
 | --- | --- |
 | Decompose one source | `<destination mappings> >- <source>` |
 | Recompose results | `<destination> -< <producer>` |
+| Recompose results as an expression | `-< <producer>` (anonymous value) or `<type> -< <producer>` |
 | Update an existing destination | `<destination> -<>- <source>` |
 | Update through a reshape | `<destination> -<>- <reshape> -<>- <source>` |
 | Construct through automatic transformation | `<destination context> = -<>- <source>` |
@@ -513,7 +532,10 @@ Multiple-result routing keeps its ordinary final
 `-<>-`; it is never enabled for the complete result sequence.
 
 These forms receive their grouping from declaration, call, and result-mapping
-grammar rather than inventing ordinary arithmetic-expression precedence.
+grammar rather than from ordinary arithmetic-expression precedence. The one
+expression form, a leading `-< <producer>`, applies to the invocation that
+follows it and has greater precedence than `|>`, as the chaining forms below
+show.
 
 Complete semantics, visual mnemonic, costs, and failures belong to
 [Zax structural shapes and compatibility](structural-shapes-and-compatibility.md).
@@ -528,8 +550,10 @@ proved : Container & =
   knownMemberReference outer cast Container.member
 checked : Container & ? =
   uncertainMemberReference tracked outer cast Container.member
-asserted : Container & =
-  assertedMemberReference unsafe outer cast Container.member
+safe<exact-origin>{
+  claimed : Container & =
+    claimedMemberReference outer cast Container.member
+}
 ```
 
 The right operand is an exact resident stored-member path, not a type. These are
@@ -543,8 +567,10 @@ produces an optional reference; a pointer operand produces a same-role pointer
 that is vacant on failure. If the selected contract also proves that tracked
 operation's exact origin, retaining it requires
 `intent<redundant-outer-tracking>`; compiler-private proof does not.
-`unsafe outer cast` trusts the programmer's provenance assertion instead. An
-outer cast of a `strong` or `weak` pointer keeps its role and control block.
+Inside a `safe<exact-origin>{...}` claim, plain `outer cast` trusts the
+programmer's provenance claim instead of proof. An outer cast of a `strong` or
+`weak` pointer keeps its role and control block. The operand is never a
+reference or pointer to a [contract](contracts.md#what-a-contract-can-never-be).
 Complete behavior belongs to
 [Zax composition](composition.md#outer-casting-to-an-immediate-container).
 
@@ -569,13 +595,15 @@ These exact post-unary phrases are protected forms at ordinary phrase precedence
 
 | Form | Result role |
 | --- | --- |
-| `value as copy` | Preserve the complete value shape and offer `copy` |
-| `value as deep` | Preserve the complete value shape and offer `deep` |
-| `value as move` | Preserve the complete value shape and offer `move` |
-| `value as last` | Preserve the complete value shape and offer `last` |
+| `value as loan` | Keep the value's type; allow only a parameter or receiver that borrows the value as a loan |
+| `value as copy` | Keep the value's type; ask for a copy |
+| `value as move` | Keep the value's type; allow moving its contents out |
+| `value as last` | Keep the value's type; allow taking everything, leaving the value finished |
+| `value as deep` | Keep the value's type; ask for an independent copy |
 
-The form itself performs no transfer or user-code invocation. A selected
-consumer accepts the stance and owns any source effect.
+The form itself copies, moves, and calls nothing. The function or constructor
+that receives the value does the work and decides what the original holds
+afterward.
 
 Post-unary stance restatement is distinct from binary conversion:
 
@@ -591,11 +619,31 @@ Repeated restatement groups from the left at ordinary phrase precedence:
 
 ```zax
 result := source as move as copy
-// (source as move) as copy; the consumer sees `copy`.
+// (source as move) as copy; result is built with copy
 ```
 
-This is legal but normally pointless: no consumer observes the intermediate
-`move`, so `as copy` replaces it without any transfer occurring.
+This is legal but normally pointless: nothing receives the intermediate
+`move`, so `as copy` replaces it and nothing is moved.
+
+## Contract dispatch forms
+
+These exact post-unary phrases are protected forms at ordinary phrase
+precedence. They pass a value whose type has a fulfill member of a contract to
+a place that expects that contract:
+
+| Form | Result role |
+| --- | --- |
+| `value as static` | A static reference or borrowing pointer to `value`'s fulfill member of the expected contract, for code the compiler builds for `value`'s concrete type |
+| `value as dynamic` | A dynamic reference or borrowing pointer to that fulfill member, which also holds the dispatcher for `value`'s type |
+| `value.member as static`, `value.member as dynamic` | The same, for the named fulfill member |
+
+Without a member name, the compiler looks for the one fulfill member of the
+expected contract that counts toward `satisfies`: visible everywhere the type
+is visible, not `private`, and not added by a partial. When the type has no
+such member or more than one, the shorthand is an error; if a suitable member
+is visible where the call is written, the programmer names it, as in
+`myBadge.back as static`. Complete behavior is defined by
+[Zax contracts](contracts.md#passing-a-contract-to-a-function).
 
 ## Replacement, optional, pointer, and function lifecycle forms
 
@@ -618,8 +666,21 @@ operand domains:
 | `reset value` | Pre-unary phrase at ordinary phrase level | Leave an optional or variant absent, release a pointer relationship and leave vacancy, or release a callable representation and leave an unavailable function |
 | `vacate value` | Pre-unary phrase at ordinary phrase level | Discard a proved non-owning raw pointer address without disposition and leave vacancy |
 | `unsafe vacate value` | Pre-unary phrase at ordinary phrase level | Accept responsibility for an opaque but potentially valid raw-pointer disposition relationship; never available to managed pointers or a proved guaranteed leak |
-| `last value` | Pre-unary phrase at ordinary phrase level | Produce the same optional type, offer `last`, and schedule optional payload cleanup at consumer completion |
-| `move value` | Pre-unary phrase at ordinary phrase level | Produce the same optional type and offer `move` without scheduling wrapper absence |
+| `last value` | Pre-unary phrase at ordinary phrase level | Same optional type; pass it on with `last`, and empty the optional when the call ends |
+| `move value` | Pre-unary phrase at ordinary phrase level | Same optional type; pass it on with `move`, without emptying the optional |
+| `take values[range]` | Pre-unary phrase with one splice component, at ordinary phrase level | On an array: extract the range into a new owning array and remove it from the source. On a slice: shrink the slice and return the taken part, for a range written from the start, to the end, or as `[..]` |
+| `last values[range]` | Same skeleton as `take values[range]` | Exactly `(take values[range]) as last`; never separately declared |
+
+`take values[range]` and `last values[range]` are each recognized as one form,
+as direct splice assignment is, so `take` acts on the array or slice together
+with its range rather than on a temporary slice. For intrinsic arrays and
+slices, both are [protected forms](#protected-forms) that no declaration can
+redefine; a custom type may declare its own `take` as a
+[mixfix](mixfix-operators.md#call-index-and-splice-components). A pre-unary
+phrase applies before a following post-unary phrase at the same level, so
+`take values[2..<5] as last` means `(take values[2..<5]) as last`. Complete
+behavior is defined by
+[Zax arrays and slices](arrays-and-slices.md#taking-elements-out-with-take).
 
 Protected optional forms are distinct from generic post-unary stance
 restatement. Complete optional behavior and source consequences are defined by
@@ -638,10 +699,10 @@ defined by [Zax Nothing instances](nothing-instances.md).
 right operand is a concrete type identity. It probes the exact hidden type of an
 opaque owner or observer without recovering access.
 
-`unsafe transfer (value as last)` is a protected pre-unary phrase at ordinary
-phrase level. It performs unchecked typed ownership recovery from
-`OpaqueOwner`; complete behavior belongs to
-[Zax pointers, allocation, and arenas](pointers-and-arenas.md#type-erased-ownership-and-observation).
+Recovering typed ownership without the type check uses the ordinary recovery
+`opaque as last` inside a `safe<opaque-type>{...}` claim rather than a
+separate phrase; complete behavior belongs to
+[Zax pointers, allocation, and arenas](pointers-and-arenas.md#safe-owner-recovery).
 
 `>|>` is the protected callable-composition form, at shift/rotate precedence
 with left association. It is one token, so `first >|> second` never reads as
@@ -650,6 +711,32 @@ with left association. It is one token, so `first >|> second` never reads as
 composition mapping form. `|>` is the protected immediate chaining form at the
 same level. Complete behavior belongs to
 [Zax lambdas and callable composition](lambdas-and-callable-composition.md).
+
+A postfix `reshape` attaches to the invocation just before it, as `catch` and
+`except` clauses do, and it binds more tightly than `|>`. In a chain, it
+therefore relabels the stage it is written on, never the chain so far:
+
+```zax
+produce final : (head : String, tail : String)() = {
+}
+
+consume final : ()(first : String, second : String) = {
+}
+
+SwapNames :: reshape {
+  head: second:
+  tail: first:
+}
+
+produce() reshape SwapNames |> consume()   // reshapes produce(), then chains
+```
+
+A leading `-<` also has greater precedence than `|>`, so `x |> -< produce()` is one
+stage: `x` is carried into `produce()`, and its results become one value before
+the chain continues.
+
+Retained `>|>` composition instead recognizes a reshape as its own middle
+component, as described above.
 
 `T? ?` is two optional type layers and requires the separating space. Compact
 `T??` contains the conditional-expression token. `[{}]` is the canonical
@@ -756,6 +843,24 @@ The `count` operation is optional. A provided operation returns a concrete
 count and promises exact agreement with traversal. Array construction may use
 it for reservation; complete behavior is in
 [Zax arrays and slices](arrays-and-slices.md#iterable-contributions).
+
+The same post-unary `count` phrase also works on a variadic pack and on a
+variadic type parameter. The language provides it, rather than the pack or type
+parameter declaring it:
+
+| Use shape | Result |
+| --- | --- |
+| `<pack> count` | The number of items in the pack, as a compile-time `IndexSize` |
+| `<type pack> count` | The number of types in the pack, as a compile-time `IndexSize` |
+
+```zax
+average final : (result : Float)(values ... : Float)
+  requires values count >= 1 = {
+}
+```
+
+Here `average` uses the count in its `requires` clause to insist on at least
+one value. [Zax variadics](variadics.md#inside-the-body) covers packs in full.
 
 ## Array capacity forms
 
@@ -901,29 +1006,28 @@ hook inside the compiler-owned `.=` lifecycle skeleton.
 
 ## Allocation initializers
 
-`@`, `@!`, `@<`, and `@!<` are exact reserved declaration-bound allocation
-tokens:
+`@` and `@!` are exact reserved declaration-bound allocation tokens:
 
-| Form | Request failure | Raw destination behavior |
+| Form | Request failure | Result |
 | --- | --- | --- |
-| `@` | Panic | Declaration-attached disposition |
-| `@!` | Produce a vacant pointer | Declaration-attached disposition on success |
-| `@<` | Panic | Open-ended |
-| `@!<` | Produce a vacant pointer | Open-ended on success |
+| `@` | Panic | An owning pointer holding the new allocation |
+| `@!` | Produce a vacant pointer | An owning pointer holding the new allocation on success |
 
-They are not ordinary open unary operators and require either a declaration
-initializer or an existing typed pointer destination:
+They are not ordinary open unary operators. They require either a declaration
+initializer or an existing typed destination, and that destination must be a
+pointer that owns its allocation: a raw `move` or `last` pointer, `unique`,
+`unique shareable`, or `strong`:
 
 ```zax
 owner : MyValue * unique = @
 ownerInArena : MyValue * unique = @{ myArena }
 
-scheduled : MyValue * = @
-reset scheduled
-scheduled = @{ anotherArena }
+rawOwner : MyValue * last = @
+reset rawOwner
+rawOwner = @{ anotherArena }
 
 ordinary : MyValue *
-ordinary = @
+ordinary = @ // error: a borrowing raw pointer can't hold an allocation
 
 missing = @ // error: no typed destination
 ```

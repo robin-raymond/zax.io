@@ -6,7 +6,7 @@
 | Audience | Human developers reading, writing, or evaluating Zax |
 | Applies To | Programmer-facing declaration, binding, initialization, name-resolution, and assignment boundaries; not a formal grammar or specification |
 | Implementation State | Not established by this repository |
-| Owns | Value declaration forms, including anonymous declarations, explicit discard names, and unread-name acknowledgement; default, direct, and inferred initialization; binding visibility; declaration and result transfer stance; ordinary versus exceptional result-marker placement; declaration-facing compatibility-posture attachment, strict defaulting, and explicit retention; redeclaration and shadow permission; `outward` declarations; one lexical identifier namespace; qualified-path resolution through incomplete declarations; explicit instance-member lookup; composition-facing member, route, role, and fulfillment declaration forms; bound/unbound function prototypes, fixed function implementation storage, and type-callable `once` declaration integration; declaration-facing qualifier axes and attachment, including declaration-side replacement permission; exact type/union/variant/variable/namespace/reshape alias declaration integration; operator-phrase and literal-operator declaration ownership, type-parameter slots, uncommitted generic result slots, and type-qualified operator discovery; bounded private member eligibility; the declaration-versus-assignment boundary; the general non-value definition family, no-storage `reshape`, and identity-declaration integration; named type self-reference and general forward anchors; declaration diagnostics and formatting |
+| Owns | Value declaration forms, including anonymous declarations, explicit discard names, and unread-name acknowledgement; default, direct, and inferred initialization; multiple-result capture and assignment forms, and local pack declarations; binding visibility; declaration and result transfer stance; ordinary versus exceptional result-marker placement; declaration-facing compatibility-posture attachment, strict defaulting, and explicit retention; redeclaration and shadow permission; `outward` declarations; one lexical identifier namespace; qualified-path resolution through incomplete declarations; explicit instance-member lookup; composition-facing member, route, role, and fulfillment declaration forms; bound/unbound function prototypes, fixed function implementation storage, and type-callable `once` declaration integration; declaration-facing qualifier axes and attachment, including declaration-side replacement permission; exact type/union/variant/variable/namespace/reshape alias declaration integration; operator-phrase and literal-operator declaration ownership, type-parameter slots, uncommitted generic result slots, and type-qualified operator discovery; bounded private member eligibility; the declaration-versus-assignment boundary; the general non-value definition family, no-storage `reshape`, and identity-declaration integration; named type self-reference and general forward anchors; declaration diagnostics and formatting |
 | Does Not Own | Complete ordinary type meaning ([type definitions](type-definitions.md)); unmanaged overlays ([unions](unions.md)); managed alternatives ([variants](variants.md)); complete namespace/module/import/export behavior ([namespaces and modules](namespaces-and-modules.md)); complete transfer meaning ([transfer stances](transfer-stances.md)); integer realization and numeric-source candidate behavior ([integer literals and realization](integer-literals.md)); complete literal payload, lookup, merge, join, and execution behavior ([literal source and operators](literal-source-and-operators.md)); complete [optional behavior](optional-values.md); function invocation/result routing ([function invocation](function-invocation.md)); cohesive [exceptional result flow](except.md); complete [composition behavior](composition.md); `using` resource enrollment and disposal ([Zax `using`](using.md)); source token/layout behavior ([source structure](source-structure.md)); qualifier semantics ([qualifiers](qualifiers.md)); transparent alias/identity semantics ([identity types](identity-types.md)); or enum members and policies ([enums](enums.md)) |
 
 ## Mental model
@@ -312,12 +312,14 @@ Dynamic allocation uses the same direct-initialization boundary:
 
 ```zax
 owner : Item * unique = @
-scoped : Item * = @
+rawOwner : Item * last = @
 ```
 
 `@` obtains storage, constructs `Item`, and initializes the pointer declaration.
-It does not first create a vacant pointer and assign over it. A pointer
-declaration without an allocation initializer is vacant:
+It does not first create a vacant pointer and assign over it. The destination
+must be a pointer that owns its allocation: a raw `move` or `last` pointer, or
+a managed owner. A pointer declaration without an allocation initializer is
+vacant:
 
 ```zax
 emptyOwner : Item * unique
@@ -330,57 +332,58 @@ An unbound assignment target still cannot supply a destination:
 existing = @ // error
 ```
 
-A previously declared typed pointer does supply one:
+A previously declared owning pointer does supply one:
 
 ```zax
-existing : Item *
+existing : Item * last
 existing = @
-// Legal open-ended raw allocation; existing must be reset manually.
-```
 
-The explicit long form is also legal:
-
-```zax
 existing =
-  (: Item * = @) as last
+  (: Item * last = @) as last   // the explicit long form
 ```
 
-For raw `@`/`@!` destinations, the declaration's life path schedules allocation
-disposition. `@<`/`@!<` deliberately leaves a successful raw allocation
-open-ended. Complete source, policy, pointer roles, and cleanup behavior are
-defined by
+Complete source, policy, pointer roles, and cleanup behavior are defined by
 [Zax pointers, allocation, and arenas](pointers-and-arenas.md#allocate-through-a-declaration).
 
-Direct allocation assignment uses the existing pointer destination's contract:
+Direct allocation assignment frees the destination's current allocation, if
+any, and installs the new one:
 
 ```zax
-scheduled : Item * = @
-reset scheduled
-scheduled = @{ anotherArena }
+rawOwner : Item * last = @
+reset rawOwner
+rawOwner = @{ anotherArena }
 
 ordinary : Item *
-ordinary = @ // legal, but open-ended and not automatically reset
+ordinary = @ // error: a borrowing raw pointer can't hold an allocation
 ```
 
 Input parameters are different. Their initializer syntax declares an omission
-default rather than a cleanup obligation on the parameter slot:
+default rather than a cleanup obligation on the parameter slot. A borrowing
+parameter's default allocates through a temporary owner and borrows from it:
 
 ```zax
 useItem final : ()(
-  item : Item * = @
+  item : Item loan * = (: Item * last = @).
 ) = {
-  // item is an ordinary borrowed raw pointer.
+  // item is a borrowing raw pointer; the temporary owner frees the allocation after the call
 }
 ```
 
-When omitted, invocation machinery owns the scheduled allocation temporary
-through call completion. Inside the body, `item = @` is ordinary raw allocation
-assignment: it creates an open-ended allocation that the callee must manually
-track because the borrowed parameter has no declaration-attached schedule.
+The complete rule is in
+[visible defaults](function-invocation.md#visible-defaults-and-compatible-implementations).
 
-An initializer may state its own transfer stance. If it does not, `copy` is
-still present as the default. A destination declaration stance becomes active
-only after construction:
+You can write a stance on an initializer, as in `copied := original as move`.
+When you write none, how the new variable is built depends on what
+initializes it:
+
+```zax
+copied := original          // from a variable: copies original
+made := makeItem()          // from a function's result: uses the stance the
+                            // result declares, or last if it declares none
+```
+
+The new variable's own declared stance does not affect how it is built; it
+applies afterward, to later transfers from that variable:
 
 ```zax
 makeItem final : (
@@ -392,8 +395,12 @@ makeItem final : (
 item : Item copy = makeItem()
 ```
 
-`makeItem()` offers `move` while constructing `item`. Later ordinary uses of
-`item` offer `copy`. Complete stance meaning and fallback are defined by
+`makeItem()`'s result is a temporary nobody names, so it is treated as written
+`as last`, and `Item`'s `last` or `move` constructor can build `item`. The
+result's own `move` stance only limits what may be built from that result.
+After that, `item`'s declared `copy` governs later transfers from `item`: its
+owner may write any stance on it, and a use with no stance is a copy. Complete
+stance meaning and fallback are defined by
 [Zax transfer stances](transfer-stances.md).
 
 Optional declarations preserve the same distinction among same-type
@@ -497,7 +504,7 @@ constructor:
 DeviceBuffer :: type {
   bytes : U8[4096]
 
-  +++ final : ()(device : Device &) = {
+  +++ final : ()(device : Device mutable writable loan &) = {
     unsafe<opaque-construction>{ device.readInto(_.bytes) }
   }
 }
@@ -638,12 +645,106 @@ if outer {
 }
 ```
 
+The permission reaches through any number of nested scopes. It stops at the
+next nested declaration of the same name. That declaration can be hidden in
+turn only if it is also declared `shadowable`:
+
+```zax
+Point shadowable :: type {
+}
+
+namespace A {
+  namespace B {
+    Point :: type {        // valid: two levels down, with no Point in between
+    }
+    namespace C {
+      Point :: type {      // error: B.Point is not shadowable
+      }
+    }
+  }
+}
+```
+
 The rule applies to ordinary lexical declarations that can be shadowed,
 including values, types, aliases, imports, and namespaces. A forward declaration
 and its completion are one declaration rather than shadowing. Overload groups use
 category-specific rules in their future owners, and flow labels are a separate
 category described under
 [flow labels and the ordinary namespace](#flow-labels-and-the-ordinary-namespace).
+
+Namespaces nest too. A namespace member that hides a name declared in a
+containing namespace, or at the module root, needs permission from that outer
+declaration:
+
+```zax
+Point shadowable :: type {
+}
+
+namespace Drawing {
+  Point :: type {          // valid: the root Point permits shadowing
+  }
+}
+```
+
+The check does not depend on source order, so moving a file or a declaration
+can never make shadowing legal or illegal. A nested declaration written before
+the outer one needs the same permission:
+
+```zax
+namespace Drawing {
+  Point :: type {          // error: the root Point below is not shadowable
+  }
+}
+
+Point :: type {
+}
+```
+
+Hiding a name that denotes the same identity needs no permission, because the
+hidden name and the nearer name mean the same thing:
+
+```zax
+namespace Drawing {
+  Point :: type {
+  }
+}
+
+Point :: alias type Drawing.Point   // valid: both names denote one type
+```
+
+Because a forward and its completion are one declaration, `shadowable` may be
+written on either part, and repeating it on both is harmless:
+
+```zax
+Point shadowable :: forward type
+Point :: type {            // the permission written on the forward applies
+}
+```
+
+A namespace can be opened many times, so no single opening can grant permission
+to hide the namespace's name. To let nested scopes hide a namespace's name, forward the
+namespace with `shadowable`. The permission then reaches every scope nested in
+the one where the namespace is declared:
+
+```zax
+Io shadowable :: forward namespace
+
+namespace Io {
+}
+
+namespace Tools {
+  Io :: type {             // valid: the root Io permits shadowing
+  }
+}
+```
+
+Without the forward, `Tools.Io` is an error. Inside `Tools`, `Io` then means
+the local type, and `Module.Io` still reaches the namespace.
+
+A name exposed from another module carries no permission into your module, even
+if that module's own declaration is `shadowable`. To let your nested scopes hide
+one exposed name, forward it with `shadowable` before the exposure; see
+[shadowing an exposed name](namespaces-and-modules.md#shadowing-an-exposed-name).
 
 Once a name is shadowed, ordinary lookup no longer reaches it. Zax does not
 provide a general parent-scope or `..` lookup operator. A programmer who needs
@@ -660,6 +761,22 @@ namespace Utilities shadowable {
 `shadowable` permits this opening's body to introduce a declaration that hides
 the namespace's own unqualified name. It is not a property of the namespace
 identity and does not grant permission to hide unrelated outer declarations.
+
+The two places `shadowable` can appear for a namespace differ in how far the
+permission reaches. On an opening, it covers only that opening's body:
+
+```zax
+namespace Utilities shadowable {            // only this opening's body may hide Utilities
+  Utilities :: forward type
+}
+```
+
+On a forward of the namespace, it covers every nested scope, including the
+namespace's own openings:
+
+```zax
+Utilities shadowable :: forward namespace   // any nested scope may hide Utilities
+```
 The complete declaration/reopening rule is defined by
 [Zax namespaces and modules](namespaces-and-modules.md#self-name-shadow-permission-belongs-to-one-opening).
 
@@ -844,9 +961,9 @@ Car :: type {
 }
 ```
 
-When several appear, their canonical relative order is
-`own preferred expose`. A later general grammar and formatting sweep will place
-this modifier group relative to unrelated declaration and qualifier words.
+When several appear, they are written in the order `own preferred expose`.
+Where that group sits among other declaration words is defined by
+[canonical ordering](qualifiers.md#canonical-ordering).
 
 A route declaration names one particular target instead of publishing a whole
 eligible surface:
@@ -854,7 +971,7 @@ eligible surface:
 ```zax
 value via primary.value                 // data route to one stored place
 start final : ()() = via engine.start   // callable adapter to one operation
-owner final : (result : Car & ?)() =    // checked outer-result mapping
+owner final : (result : Car loan & ?)() =    // checked outer-result mapping
   tracked via engine.selectedPeer
 ```
 
@@ -886,90 +1003,68 @@ unmappable overload added later is an error rather than being silently omitted.
 complete structured operator form, regardless of which source would supply it.
 A later direct declaration in that outer family conflicts with the fence.
 
-An abstract role describes something that an immediate container must declare,
-or may elect to declare when the role is optional. The container makes that
-connection explicit with `fulfill`:
+A member's type may declare abstract roles: declarations for a containing type
+to supply. Writing `fulfill` as the last word before the colon makes the member
+a fulfill member, and the container must then supply each required role with a
+declaration that names the member or the role's path:
 
 ```zax
-start abstract : ()()
-
-begin fulfill contract.start final : ()() = {
-}
-```
-
-`start abstract` is requirement metadata, not a bodyless callable and not
-storage. `begin` is an ordinary callable declaration whose `fulfill` clause says
-why it exists and identifies the exact role it satisfies.
-
-A private stored contract can still activate roles through `own` without
-publishing a public data path:
-
-```zax
-ServiceContract :: type {
+ServiceParts :: type {
   start abstract : ()()
+  report abstract optional : ()(event : Event readonly loan &)
 }
 
 Service :: type {
-  contract own private : ServiceContract
+  parts private fulfill : ServiceParts     // Service must supply start, and may supply report
 
-  begin fulfill contract.start final : ()() = {
+  start final fulfill parts : ()() = {     // short form: the role has this declaration's name
+  }
+
+  onReport final fulfill parts.report : ()(event : Event readonly loan &) = {   // long form
   }
 }
 ```
 
-The carrier remains private. The directly written fulfilling declaration chooses
-its own visibility independently; explicit fulfillment does not reveal the
-carrier or its stored data.
+`start abstract` is a requirement, not a callable and not storage.
+`start final fulfill parts` is an ordinary callable declaration; its `fulfill`
+shows which role it fulfills. A fulfill member may be private, and you choose
+each fulfilling declaration's visibility separately. An optional role, such as
+`report`, may be left unfulfilled. When a member is declared without `fulfill`,
+the container does not supply its type's roles.
 
-An optional role remains available for signature checking but does not make its
-fulfillment mandatory:
+A member whose type is a [contract](contracts.md) is always a fulfill member.
+You also write `static` or `dynamic` before `fulfill`, as in
+`naming static fulfill : Labelled`, except on a member that uses an outer
+contract's dispatch: one declared inside another contract, or one that
+fulfills a contract's role whose type is a contract.
 
-```zax
-TelemetryContract :: type {
-  report abstract optional : ()(event : Event readonly &)
-}
-
-Service :: type {
-  contract own private : TelemetryContract
-
-  report fulfill contract.report final : (
-    event : Event readonly &
-  )() = {
-  }
-}
-```
-
-Omitting `report` from `Service` would also be valid. If it is present, the
-`fulfill` path remains explicit and all normal compatibility checks apply.
-`abstract optional` supplies no default body or runtime hook.
-
-Ordinary omission in an abstract role resolves qualifier defaults just as it
-does elsewhere. A callable role's omitted type-side stance is therefore
-`varying`, and a `final` fulfilling declaration is compatible with it because
-declaration-side `final` restricts only that declaration. A role that writes
-`final` on its type side rejects a `varying` fulfillment. See
+Ordinary omission in a role resolves qualifier defaults just as it does
+elsewhere. A callable role on a type accepts either a fixed `final` function or
+a replaceable `varying` slot; words after the role's parameter list qualify the
+receiver, not whether the fulfillment is fixed. A contract's callable roles
+must be fulfilled by `final` functions. See
 [composition](composition.md#final-fulfillment-of-a-callable-role).
 
 `abstract relaxed` is the narrow opt-in that instead leaves only otherwise
 defaulted outer value axes, or callable receiver axes, open:
 
 ```zax
-ObserverContract :: type {
+ObserverParts :: type {
   observe abstract relaxed : ()()
 }
 
 MyObserver :: type {
-  contract own private : ObserverContract
+  parts private fulfill : ObserverParts
 
-  observeReadonly fulfill contract.observe final : ()() readonly = {
+  observeReadonly final fulfill parts.observe : ()() readonly = {
   }
 
-  observeWritable fulfill contract.observe final : ()() mutable writable = {
+  observeWritable final fulfill parts.observe : ()() mutable writable = {
   }
 }
 ```
 
-Each qualification-specialized declaration independently names and satisfies
+Each qualification-specialized declaration independently names and fulfills
 the relaxed role. They do not form a dispatch table or merge into one
 implementation. Explicit qualifiers remain required, and relaxation does not
 change parameter or result types, base type, arity, indirection, transfer stance,
@@ -1008,8 +1103,8 @@ intent should remain visible:
 ```zax
 Utilities :: type {
   compare final : (result : Boolean)(
-    lhs : String readonly &,
-    rhs : String readonly &
+    lhs : String readonly loan &,
+    rhs : String readonly loan &
   ) unbound = {
   }
 }
@@ -1088,7 +1183,7 @@ value.inspect()
 ```
 
 On a receiverless type call, `_` identifies the containing type's Nothing
-instance and offers `copy`; `?_` is false. On an instance call, `_` identifies
+instance and is used as `copy`; `?_` is false. On an instance call, `_` identifies
 the evaluated receiver and `?_` is true. A body that uses receiver state must
 account for both call forms. `final` prevents reassignment under ordinary
 function declaration rules.
@@ -1144,7 +1239,10 @@ Structured cases remain distinguishable:
 
 Root availability is source-ordered. At a use, an ordinary root must already
 have been declared, exposed, or forwarded. The compiler does not search later
-source to rescue an unrecognized root.
+source to rescue an unrecognized root. In each file, that file's
+[`Local`](namespaces-and-modules.md#file-local-names-local) namespace is
+searched together with the module root, as one scope. Its names are found only
+in that file.
 
 Lookup examines lexical scopes from nearest to farthest. Declarations
 ineligible to the source are filtered before a scope is selected. If none
@@ -1152,11 +1250,14 @@ remain, lookup continues outward. Once a scope supplies one or more eligible
 declarations, lookup stops there and applies its ordinary unique, family, or
 ambiguity rules.
 
-Source order never breaks a tie. Several imported/exposed declarations may
-retain one spelling and remain ambiguous on demand, while two direct
-declarations in one scope are an immediate error unless an explicit category
-combines them. Complete namespace/import provenance and visibility behavior is
-defined by [Zax namespaces and modules](namespaces-and-modules.md).
+Source order never breaks a tie between candidates. A name is declared once in
+each scope. A second declaration of the same name is an error at that second
+declaration, whether it was written in this module or exposed from another one.
+The exceptions are declarations that combine on purpose: overloads, namespace
+reopening, and a forward with its completion. The same declaration reached by
+two routes is also only one declaration. The complete rules for exposed names,
+including namespaces with one name, are in
+[when names collide](namespaces-and-modules.md#when-names-collide).
 
 ### Naming intent
 
@@ -1240,6 +1341,7 @@ MyUnionAlias :: alias union MyUnion
 MyVariantAlias :: alias variant MyVariant
 activeHandler :: alias variable handler
 Tools :: alias namespace Module.SharedTools
+MathImport :: alias module Module.MyMathImport
 MyMapping :: alias reshape ExistingMapping
 ```
 
@@ -1254,8 +1356,14 @@ Each category preserves its target:
   family, including the same varying function slot and a
   [generic function family](generics.md#naming-a-generic);
 - `alias namespace` denotes the same namespace without granting reopening
-  authority; and
+  authority;
+- `alias module` denotes the same imported module instance; and
 - `alias reshape` denotes the same no-storage directional mapping.
+
+An alias of a module or namespace written without a name of its own, such as
+`:: alias module Foundation`, is an
+[exposure](namespaces-and-modules.md#exposing-an-imports-names): it makes the
+target's exported names available in the current scope.
 
 Functions are variables, so there is no separate `alias callable` form.
 `alias variable` creates no slot, capture, initialization, or compatible
@@ -1274,7 +1382,7 @@ identity is explicitly used, including qualification, indirection, transfer
 stance, and compatibility posture:
 
 ```zax
-DeepView :: alias type MyType readonly & deep
+DeepView :: alias type MyType readonly deep &
 CopyView :: alias type DeepView writable copy
 ```
 
@@ -1288,6 +1396,30 @@ Overlay changes the requested declaration profile rather than an existing
 value. `CopyView` cannot bind to a source that does not provide writable access,
 and no alias manufactures mutability, replacement authority, transfer support,
 or structural compatibility.
+
+A transfer stance carried by an alias acts exactly as if each declaration that
+uses the alias had written the stance itself. A stance always says what may be
+built from the value. Where it is written decides whose value that is: on a
+variable or by-value parameter, it governs later transfers from that value; on
+a result, it holds inside the function and for the caller alike. What a call
+must write for a by-value parameter is its `via` stance. The full list is in
+[declaring stances](transfer-stances.md#declaring-stances). When the alias is
+a reference, its stance applies to the referred-to value, the nearest layer
+that can carry one.
+
+A stance that the type's declared `transfer` list can never satisfy is an error
+at the alias:
+
+```zax
+MyDeepOnlyDocument :: type transfer deep {
+}
+
+MyMovedDocument :: alias type MyDeepOnlyDocument move
+// error: the owner may write only as move or as last, and MyDeepOnlyDocument has neither
+
+MyPlainDocument :: alias type MyDeepOnlyDocument copy
+// fine: copy includes deep, so as deep still works
+```
 
 Canonical identity is owned by
 [identity types](identity-types.md#transparent-aliases). The meanings and
@@ -1465,61 +1597,106 @@ established by [Zax qualifiers](qualifiers.md).
 
 ### Declaration transfer stance
 
-A value declaration may state how the completed value is ordinarily offered to
-future consumers:
+A variable's declared stance says the least stance every later transfer from
+it must write. A **transfer** is any use that builds or assigns a new value
+from the variable, such as passing it to a by-value parameter:
 
 ```zax
-template : Document deep
+consume final : ()(resource : Resource) = {
+}
+
+inspect final : ()(resource : Resource readonly loan &) = {
+}
+
 resource : Resource move
-stable : Resource copy
+
+inspect(resource)          // fine: lending is always allowed; nothing is transferred
+consume(resource)          // error: resource was declared move, and no stance means copy
+consume(resource as move)  // fine
+consume(resource as last)  // fine: last is stronger than move
 ```
 
-Omission resolves to `copy`:
+The transfers are: passing to a by-value parameter, initializing, assigning,
+storing in an array element, capturing, and returning. Lending the place to a
+`loan &` reference, or to a function whose receiver has no stance, is not a
+transfer, so a variable declared `move` can still be passed to functions
+that take a loan reference, and can call methods whose receiver has no stance.
+The compiler never applies the
+declared stance to a use on your behalf, and the declared stance never decides
+between overloads: each call states what it means.
+
+`deep` is outside the fallback chain, so a declaration such as
+`template : Document deep` requires `as deep` on every transfer. A variable
+declared with no stance has no requirement, so any stance its type supports
+may be written:
 
 ```zax
 ordinary : Resource
-// The declaration's ordinary transfer stance is `copy`.
+consume(ordinary)            // fine: copies
+consume(ordinary as move)    // fine
 ```
 
-Transfer stance appears after the complete type use. It is one property of the
-complete value, not another independently repeated qualifier layer and not
-another declaration-name-side axis:
+`loan` is the stance of a reference. On a by-value declaration it would
+restrict nothing, so it is an error there:
 
 ```zax
-resource : Resource mutable writable varying & move
+borrowed : Resource loan   // error: loan applies only to references
 ```
 
-A use-site `as copy`, `as deep`, `as move`, or `as last` may restate the stance
-for one consumer. Ordinary reference passing aliases a value and is not itself a
-`copy` or `move`.
-
-When member access starts from a by-value declaration, that declaration's stance
-is the default for a member that has no explicit stance of its own:
+A transfer stance is written last on its layer, after that layer's
+qualifiers. For a reference it comes before `&`, because a reference has no
+layer of its own: its stance is the stance of the value it refers to. It is not
+another qualifier and not another declaration-name-side axis:
 
 ```zax
+resource : Resource mutable writable varying move &
+```
+
+A member is governed by its own declared stance, never by the declaration that
+contains it:
+
+```zax
+Package :: type {
+  label : Label move
+  weight : Integer
+}
+
+ship final : ()(label : Label) = {
+}
+
 package : Package move
 
-ship(package.label) // `label` offers `move` unless it declares another stance
+total := package.weight       // fine: weight declares no stance
+ship(package.label)           // error: label was declared move
+ship(package.label as move)   // fine
 ```
 
-A reference declaration is different. It is an alias to an existing place, but
-the alias has its own stance rather than silently inheriting destructive intent
-from the declaration used to initialize it:
+A reference bound to one visible value takes its stance from that value when
+none is written, but only a stance that leaves the owner's value unchanged:
+`copy` from a `copy` value, and `loan` from a value declared `move` or `last`.
+Mutation through the reference is still governed by its qualifiers. Members
+follow their own stances: they can be copied, and through a writable reference
+also moved or taken. To take the whole value through a reference, the owner
+writes that stance where it binds the reference:
 
 ```zax
-owner : Buffer move
-alias : Buffer mutable writable & = owner
+consumeBuffer final : ()(buffer : Buffer) = {
+}
 
-consume(alias)         // alias offers `copy`
-consume(alias as move) // explicit `move` through this alias
+owner : Buffer move
+
+alias : Buffer mutable writable & = owner   // owner is move, so alias gets loan
+consumeBuffer(alias)                        // error: alias is on loan
+
+taker : Buffer mutable writable move & = owner as move
+consumeBuffer(taker as move)                // fine: Buffer's move constructor runs
 ```
 
-The alias reaches the same storage but has its own declaration stance. Complete
-projection, receiver, fallback, and source-state behavior is defined by
-[Zax transfer stances](transfer-stances.md).
+`consumeBuffer` takes a `Buffer` by value. Complete rules for each place a
+stance can be declared are in
+[declaring stances](transfer-stances.md#declaring-stances).
 
-An inferred declaration may adopt the concrete value type and transfer stance of
-its initializer:
+An inferred declaration takes its initializer's type, never a declared stance:
 
 ```zax
 makeResource final : (
@@ -1529,12 +1706,21 @@ makeResource final : (
 }
 
 resource := makeResource()
+copied := resource as copy   // fine: resource declares no restriction
 ```
 
-Here `resource` may infer both `Resource` and the produced `move` stance. It does
-not infer `Resource &` or `Resource *`: stance does not say whether a declaration
-is a value, reference, or pointer. Those shapes remain explicit or require
-future dedicated inference rules.
+The result's `move` limits what may be built from the result, not from
+`resource`. If `resource` also took on that stance, it would be restricted even
+though its declaration shows no stance. To restrict `resource`, write the
+stance, as in `resource : Resource move = makeResource()`.
+
+The one exception is a reference or raw pointer bound to one visible value,
+as in `alias : Buffer & = owner`. It takes a stance from that value, limited to
+stances that leave the owner's value unchanged, as
+[references you declare](transfer-stances.md#references-you-declare) explains.
+Inference also never produces `Resource &` or `Resource *`: a stance does not
+say whether something is a value, a reference, or a pointer. References and
+pointers must be written explicitly until later inference rules cover them.
 
 This design does not classify broader capabilities such as sendability,
 synchronization safety, pinning, known layout, copying, or interior freezing.
@@ -1690,7 +1876,7 @@ MyType :: type {
   operator literal 'cstyle' final : (
     result : MyType
   )(
-    payload : String immutable readonly final &
+    payload : String immutable readonly final loan &
   ) unbound = {
   }
 }
@@ -1716,7 +1902,7 @@ compile-time input, so the suggested result may depend on it:
 operator literal 'h' final : (
   result uncommitted : UInteger
 )(
-  payload : String immutable readonly final &
+  payload : String immutable readonly final loan &
 ) unbound = {
 }
 ```
@@ -1879,9 +2065,9 @@ still construct values, such as a temporary, a producer's result slot, or the
 pointee of a new allocation:
 
 ```zax
-scheduled : MyValue * = @
-reset scheduled
-scheduled = @{ anotherArena }
+rawOwner : MyValue * last = @
+reset rawOwner
+rawOwner = @{ anotherArena }
 // The pointer place is live and receives assignment.
 // The new MyValue pointee is constructed on the right side.
 ```
@@ -1922,13 +2108,14 @@ MyUnionAlias :: alias union ExistingUnion
 MyVariantAlias :: alias variant ExistingVariant
 activeHandler :: alias variable handler
 Tools :: alias namespace Module.SharedTools
+MathImport :: alias module ModuleName
 MyMappingAlias :: alias reshape MyMapping
 MyCount :: identity admit expose type U32
 MyHandle :: identity restricted opaque type Integer
 MyMapping :: reshape {
   sourceName: destinationName:
 }
-ModuleName :: import Module.Definition
+ModuleName :: import Module.MyModuleDefinition
 TypeName :: forward type
 UnionName :: forward union
 VariantName :: forward variant
@@ -1960,7 +2147,7 @@ A named type becomes visible as an incomplete type before its body is resolved:
 
 ```zax
 Node :: type {
-  next : Node *
+  next : Node loan *
 }
 ```
 
@@ -2009,7 +2196,7 @@ also appear in a function body. Like any local declaration, it is visible from
 that point to the end of its block:
 
 ```zax
-countWords final : (result : Integer)(text : String readonly &) = {
+countWords final : (result : Integer)(text : String readonly loan &) = {
   Entry :: alias type MyPair$(String, Integer)
   myFirst : Entry
   // ...
@@ -2038,8 +2225,9 @@ body behavior are defined by [Zax enums](enums.md).
 ### Forward anchors
 
 `forward` introduces a source-ordered name and declaration-category anchor before
-its direct declaration or exact alias is encountered. An unrecognized root is
-otherwise diagnosed without searching later source.
+its direct declaration, exact alias, or
+[exposure](namespaces-and-modules.md#exposing-an-imports-names) is encountered.
+An unrecognized root is otherwise diagnosed without searching later source.
 
 The available categories are:
 
@@ -2065,22 +2253,34 @@ is the root anchor.
 
 The forward supplies no body, value, layout, member set, function prototype,
 mapping, module instance, or initialization state. Dependent checks remain
-pending. The matching completion must have the same scope, name, and category
-and may be either a direct declaration or exact alias. `forward module`
-completes through one import. `forward partial` completes through one
-[partial](partials.md) declaration or exact `alias partial`. A partial
-declaration adds to the type it extends and never completes a forward of that
-type. When the extended type is still pending, for example behind a
-`forward module`, the partial's checks wait until the type completes.
+pending. The matching completion must have the same scope, name, and category.
+It may be a direct declaration, an exact alias, or a declaration supplied by an
+exposure. `forward module` completes through one import or one `alias module`.
+`forward partial` completes through one [partial](partials.md) declaration or
+exact `alias partial`. A partial declaration adds to the type it extends and
+never completes a forward of that type. When the extended type is still
+pending, for example behind a `forward module`, the partial's checks wait until
+the type completes.
+
+A forward states only what other code needs before the completion arrives: the
+category, so that lookup knows what kind of name it has found, and
+[`shadowable`](#shadowing), so that nested declarations elsewhere can be checked
+without waiting. Everything else, such as `final`, `varying`, other qualifiers,
+a prototype, or a layout, belongs to the completion.
 
 `forward union` and `forward variant` preserve their specialized categories.
 `alias union` and `alias variant` may respectively complete them. An ordinary
 `type`, `alias type`, enum, or alias to another category is a completion
 mismatch.
 
-Every forward must complete exactly once before module finalization. A matching
+Every forward must complete exactly once before module finalization. A forward
+written in a file's [`Local`](namespaces-and-modules.md#file-local-names-local)
+must be completed in that same file. A matching
 forward is legal even when no intervening source needed it; tooling may lint
-that redundancy. A named type does not need `forward` merely to refer to its own
+that redundancy, except for a forward that carries `shadowable`, which grants
+permission whether or not earlier source uses the name. A forward written after
+its completion is also legal and redundant. That happens, for example, when an
+importer has already injected a name that the library's own source forwards. A named type does not need `forward` merely to refer to its own
 name inside its body.
 
 Forwarding remains useful for out-of-order and mutually recursive names:
@@ -2089,11 +2289,11 @@ Forwarding remains useful for out-of-order and mutually recursive names:
 OtherNode :: forward type
 
 Node :: type {
-  next : OtherNode *
+  next : OtherNode loan *
 }
 
 OtherNode :: type {
-  next : Node *
+  next : Node loan *
 }
 ```
 
@@ -2166,7 +2366,12 @@ Node :: type {
 ```
 
 Mutually recursive named types can forward each required name. A completion
-never makes an already selected root retry lexical lookup.
+never makes an already selected root retry lexical lookup. The same holds for
+access: if a use has selected a forward and the completion turns out not to be
+accessible from that use, the use is an error. Lookup does not move on to
+another declaration with the same name. This matters wherever accessibility can
+differ within a module, as it already does for
+[type members](#bounded-private-eligibility).
 
 ### Anonymous recursive type syntax
 
@@ -2386,32 +2591,33 @@ producer `except` or explicit forwarding. Complete outcome, handling, and
 cleanup behavior is defined by
 [Zax exceptional result flow](except.md).
 
-A result's initializer decides how that slot is constructed. Once the result
-exists, the stance written on the result declaration decides how later consumers
-see it:
+A result's initializer, or the `return` that fills it, decides how the result
+is built. Its stance has one meaning inside the function and for the caller:
 
 ```zax
 make final : (
   result : Item move
-)() = {
-  return source as copy
+)(
+  source : Item readonly copy &
+) = {
+  return source as copy          // builds result by copying source
 }
+
+stored : Item = make(template)   // the unnamed result is written as last; stored is an ordinary copy variable
 ```
 
-`source as copy` controls construction of `result`. After construction,
-ordinary uses of `result` in the body offer `move`, and the caller also receives
-a `move`-stanced result.
+Inside `make`, nothing may be copied from `result`, because it is `move`. The
+caller's variable declares its own stance, as `stored` does. The one exception
+is a `loan` result, which is built directly into a variable declared `loan`.
 
-Forwarding through another result declaration crosses both contracts: the
-producer's stance fills the new slot, and the forwarding result declaration
-controls what its caller receives.
+Forwarding through another result declaration crosses both declarations: the
+inner result's stance limits what may be built from it, and the forwarding
+result's own stance governs what its caller may build.
 
-An omitted owned by-value result still has implicit `copy`. At its structurally
-final mapping boundary, invocation may require explicit intent when offering
-`last` could materially change the accepted consumer. Reference results are
-excluded because their slots do not own the referent. Complete behavior is
-defined by
-[Zax function invocation](function-invocation.md#result-mapping-and-terminal-opportunity).
+A result the caller doesn't name is a temporary, so it is treated as written
+with the strongest stance its own stance allows, usually `as last`. A
+reference result must write its stance. Complete behavior is in
+[Zax function invocation](function-invocation.md#results-the-caller-doesnt-name).
 
 At a result-routing site, adjacent `name:` selects the result label and may
 introduce a same-named inferred binding:
@@ -2433,8 +2639,11 @@ A complete typed capture introduces ordinary declarations:
 number : Integer, text : String = produce()
 ```
 
-That form consumes results positionally. A source-result label may instead select
-the result before introducing an inferred or typed destination:
+That form consumes results positionally. Each new name states its type, so a
+capture written in the wrong order is usually rejected because the types don't
+match. A source-result
+label may instead select the result before introducing an inferred or typed
+destination:
 
 ```zax
 number: sum:,
@@ -2445,6 +2654,60 @@ text: description : String = produce()
 destination, while `description : String` introduces a typed destination
 initialized from the selected `text` result. This source/destination order is the
 same in declarations, call routing, return routing, and `using`.
+
+It is tempting to introduce several names at once without types, but each entry
+in a destination list is read on its own, and the `:` of `:=` belongs only to
+the last entry:
+
+```zax
+produce final : (number : Integer, text : String)() = {
+  return 42, "answer"
+}
+
+number, text := produce()
+// error: number is not an existing place to assign into,
+// and text would take an inferred type from the second result by position alone
+```
+
+Read that way, `number` is an assignment into an existing place, and `text` is
+a new name with an inferred type that takes whatever result sits in its
+position. When a destination list takes several results, an inferred new name
+must select its result by label instead. If it depended only on result order,
+reordering a producer's results could silently change what the name denotes.
+Selecting by label ties each name to a specific result, and a typed capture lets
+the declared types catch most mistakes.
+
+A single new name is different. A declaration that introduces only one name,
+such as `value := measure()`, binds the first result, and every later result
+must be discardable, so moving a required result out of first place is
+reported:
+
+```zax
+measure final : (value : Integer, note # : String)() = {
+  return 42, "measured"
+}
+
+value := measure() // binds value; the discardable note goes unused
+```
+
+Results may also be assigned to existing places, either in result order or by
+label:
+
+```zax
+existingNumber : Integer
+existingText : String
+
+existingNumber, existingText = produce()                  // in result order
+text: existingText, number: existingNumber = produce()    // by label
+```
+
+The places already have declared types, so most swaps are rejected because the
+types don't match. Two places of the same type can still be swapped silently,
+because results are never matched to a place by the place's name. In fact, none of
+these destination forms matches result labels against the names being declared
+or assigned. Only an explicit `label:` selects a result. Results forwarded
+straight into a call follow a different rule, described in
+[function invocation](function-invocation.md#how-forwarded-results-find-their-parameters).
 
 New declarations and existing destinations may coexist:
 
@@ -2468,6 +2731,59 @@ first: _.a, second: mySecond : MySecond .= makeTwo()
 
 Complete `.=` group behavior is defined by
 [Zax function invocation](function-invocation.md#construct-existing-places-with-a-dot-equals-group).
+
+Inside a [variadic](variadics.md) function, a call may return a
+[result pack](function-invocation.md#result-packs) whose number of items
+depends on how the function was called, so there is no fixed list of locals to
+declare for it. A local pack declaration holds it:
+
+```zax
+passThrough$ final : (Items ... : type)(results ... : Items)(items ... : Items) = {
+  return from items as last
+}
+
+showAll$ final : (Items ... : type)()(items ... : Items) = {
+}
+
+relay$ final : (Items ... : type)()(items ... : Items) = {
+  outs ... := passThrough(from items as copy) // several locals, one per item
+  showAll(from items as copy)                  // items stay usable
+  showAll(from outs as copy)
+}
+```
+
+`outs ... :=` declares several locals, one per result, in the same way that a
+pack parameter is several parameters. A pack is not a value, even when it holds
+a single item. The body is checked for every count, so code that treated a
+one-item pack as a value would break at every other count. A local pack
+cannot be assigned or stored as a whole, and you reach its items through
+`from outs`, `each`, `outs count`, or a compile-time index:
+
+```zax
+keepOne$ final : (Items ... : type)()(items ... : Items) = {
+  outs ... := passThrough(from items as copy)
+  saved := outs // error: a pack is not a value; write from outs where values are expected
+}
+```
+
+Unlike introducing several inferred names by position, this cannot silently
+redirect a name. The items have no individual names, only positions.
+
+When a call returns several result packs, select each pack by its label, as for
+any labeled result, and introduce a local pack for it:
+
+```zax
+firsts: lefts ... :, seconds: rights ... : = makeBoth$(Firsts: Integer, String, Seconds: Float)()
+// lefts holds the firsts pack; rights holds the seconds pack
+```
+
+`firsts:` selects the result pack labeled `firsts`, and `lefts ... :`
+introduces an inferred local pack for it, in the same way that `number: sum:`
+introduces `sum` for a single result. Here `makeBoth$` returns result packs
+`firsts` and `seconds`, as shown in
+[result packs](function-invocation.md#result-packs).
+[Variadics](variadics.md#returning-and-holding-packs) teaches complete pack
+behavior.
 
 Duplicate introduced names remain errors. Ordinary declaration visibility,
 same-scope redeclaration, and declaration-versus-assignment rules continue to
@@ -2545,7 +2861,10 @@ Diagnostics should distinguish:
 - an unread named binding that was not acknowledged with `#`;
 - a declaration form used in a source position that does not accept it;
 - declaration-like spacing that conflicts with label intent;
-- duplicate bindings introduced by a result-routing construct; and
+- duplicate bindings introduced by a result-routing construct;
+- several bare new names introduced from one producer, where source-result
+  labels or typed declarations are required;
+- a local pack used, assigned, or stored as one value;
 - positional introduction of several named `using` results where source-result
   labels are required;
 - use of an unconstructed result slot as a live value;
@@ -2595,8 +2914,8 @@ It establishes constraints that later work must preserve:
 - complete inference may add rules without making later uses determine an
   earlier inferred declaration;
 - complete inference must decide whether `:=` introduces a value or preserves a
-  reference/pointer layer; an inferred value may adopt its producer's transfer
-  stance, but stance does not imply reference shape, and `: & =` remains the
+  reference/pointer layer; an inferred value takes its producer's type but
+  never its transfer stance, and `: & =` remains the
   explicit way to request a reference at the current conceptual depth;
 - named functions and bound lambdas may use their defined recursive binding or
   self receiver without allowing executable ordinary self-initialization;

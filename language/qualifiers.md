@@ -19,33 +19,53 @@ Zax separates three questions that other languages often combine:
 
 Each question has its own qualifier axis:
 
-| Axis | Stances | Governs |
+| Axis | Qualifiers | Governs |
 | --- | --- | --- |
 | Place replacement | `final` / `varying` | `final` promises that the place keeps the same value lifetime; `varying` permits another lifetime in that place, and the declaration side controls whether this path may initiate it |
-| Value mutability | `mutable` / `immutable` | `immutable` promises that the current value's contents do not change through ordinary safe behavior; `mutable` makes no such promise |
+| Value mutability | `mutable` / `immutable` | `immutable` promises that the value's contents do not change through ordinary safe behavior while you hold the `immutable` path; `mutable` makes no such promise |
 | Access capability | `writable` / `readonly` | `readonly` promises that this path performs no change; `writable` may perform an otherwise permitted content mutation or place replacement |
 
 These are called **place-replacement qualifiers**, **value-mutability
 qualifiers**, and **access qualifiers**.
 
-Transfer stance is not a fourth per-layer qualifier axis. `copy`, `deep`, `move`,
-and `last` describe how one complete source or receiver is offered to a
-consumer:
+A transfer stance is not a fourth kind of qualifier. `loan`, `copy`, `move`,
+`last`, and `deep` say what may be built from a value. A stance attaches to a
+layer the way a qualifier does, and is written last on that layer, after its
+qualifiers. A reference has no layer of its own, so its stance goes before `&`
+and belongs to the value it refers to:
 
 ```zax
-source : Buffer mutable readonly final & move
+drainBuffer final : ()(source : Buffer mutable readonly final move &) = {
+}
 ```
 
-This is:
+This parameter describes:
 
 - a mutable current `Buffer` value;
 - readonly access through this path;
 - a final referenced place; and
-- one `move` stance on the complete source.
+- one `move` stance on the whole `Buffer`: `drainBuffer` may move from the
+  caller's value, so a call must write `as move` or `as last`.
 
 `readonly` narrows only access. It does not erase mutable/immutable or
-final/varying truth. Complete transfer meaning, fallback, and projection are
-defined by [Zax transfer stances](transfer-stances.md).
+final/varying truth.
+
+`loan` says that nothing may be built from the value: it is never copied,
+moved, or taken as a whole. It is the usual stance of a reference parameter, and
+a value declared `loan` is pinned. It is not a qualifier. Whether the value, and
+its members, can be changed through a loan is still decided by `readonly` or
+`writable`; through a `writable` loan a member can also be moved or taken, as
+its own stance allows:
+
+```zax
+fill final : ()(buffer : Buffer mutable writable loan &, text : String readonly loan &) = {
+  buffer.append(text)      // fine: buffer is a loan, and its access is writable
+  kept : Buffer = buffer   // error: this would copy from a loan
+}
+```
+
+Complete transfer meaning, fallback, and declared stances are defined by
+[Zax transfer stances](transfer-stances.md#loan).
 
 Begin with omitted value and access defaults:
 
@@ -395,21 +415,21 @@ qualifier axis resolves to its applicable default. `abstract relaxed` is the
 narrow exception for role matching:
 
 ```zax
-ObserverContract :: type {
+ObserverParts :: type {
   exactObserve abstract : ()()
   observe abstract relaxed : ()()
 }
 
 Observer :: type {
-  contract own private : ObserverContract
+  parts private fulfill : ObserverParts
 
-  exactObserve fulfill contract.exactObserve final : ()() = {
+  exactObserve final fulfill parts : ()() = {
   }
 
-  observeReadonly fulfill contract.observe final : ()() readonly = {
+  observeReadonly final fulfill parts.observe : ()() readonly = {
   }
 
-  observeWritable fulfill contract.observe final : ()() mutable writable = {
+  observeWritable final fulfill parts.observe : ()() mutable writable = {
   }
 }
 ```
@@ -460,11 +480,11 @@ A concrete `alias type` may replace an inherited requested qualification on the
 same axis:
 
 ```zax
-ReadView :: alias type Payload readonly &
+ReadView :: alias type Payload readonly loan &
 WriteView :: alias type ReadView writable
 ```
 
-`WriteView` requests `Payload writable &`; it does not convert a readonly source
+`WriteView` requests `Payload writable loan &`; it does not convert a readonly source
 or claim that every `Payload` place is writable. Alias resolution happens before
 an actual declaration binds its source:
 
@@ -483,26 +503,75 @@ and
 
 ## Canonical ordering
 
-On the declaration-name side, canonical ordering is:
+Every list of words has one order, and the compiler rejects words out of
+order. A formatter may put them in order; no compiler is required to fix the
+order for you.
 
-1. place replacement;
-2. `unsafe pliable` or explicit `unpliable`; and
-3. the declaration colon.
+On the declaration-name side, after the name, the order is:
+
+1. composition words: `own preferred expose`;
+2. visibility: `private`;
+3. role form: `abstract optional relaxed`;
+4. place replacement: `final` or `varying`;
+5. `unsafe pliable` or explicit `unpliable`;
+6. contract dispatch: `static` or `dynamic`;
+7. last, `fulfill`, which makes a fulfill member or, followed by paths,
+   fulfills roles; or `partial` for a hook point; and
+8. the declaration colon.
+
+```zax
+naming own private static fulfill : Labelled
+onAssign private final fulfill hooks.assign : ()(rhs : MyCatalog readonly loan &) writable = { }
+hooks partial : MyCatalogHooks
+naming private own static fulfill : Labelled     // error: own comes before private
+```
+
+A declaration uses only the positions it needs. After `fulfill`, the only words
+allowed are role paths, so a name right after `fulfill` is always the start of
+a path, never a qualifier. A routed fulfillment such as `buffer fulfill parts via
+implementation.buffer` continues with `via` instead of a colon. Composition
+words and roles are taught in [composition](composition.md), and dispatch in
+[contracts](contracts.md).
 
 On the type-use side, read outward from the base type:
 
 1. base type;
 2. value mutability;
 3. access capability;
-4. referent-place replacement; and
-5. optional, pointer, or reference marker;
-6. then the independently qualified outer layer, when another layer follows.
+4. referent-place replacement;
+5. transfer stance, last on the layer;
+6. optional, pointer, reference, array, or slice marker;
+7. then the independently qualified outer layer, when another layer follows,
+   with its own pointer kind words, qualifiers, and stance; an array layer is
+   written as its dimensions, then any storage clause, then its qualifiers,
+   then its stance. On a reference or pointer to a contract, the programmer
+   writes the dispatch, `static` or `dynamic`, right after `&` or `*`, as in
+   `Drawable readonly loan & dynamic`; a function parameter may leave it out to
+   let callers choose. The dispatch is the only word a reference layer carries,
+   and on a pointer it comes first after `*`;
+8. for a by-value parameter or result, `via` after the stance.
+
+The markers are spaced differently. `?` attaches to the name, qualifier, or
+stance word before it, and is spaced only after other punctuation, as in
+`MyValue readonly & ?`. `[` attaches to whatever comes before it, and several
+dimensions form one layer, as in `Integer[4][3]`. `*` and `&` are always
+separated by spaces. [Source structure](source-structure.md#optional-layers-and-empty-construction-packets)
+owns the exact spacing rules.
 
 ```zax
 source final : Payload immutable = makePayload()
-view final unpliable : Payload immutable readonly final & = source
+view final unpliable : Payload immutable readonly final loan & = source
 escape final unsafe pliable : Payload immutable readonly final & = source
+owner : Payload copy * unique writable move   // the Payload's stance, then the pointer layer's
+slot : Payload move? loan                     // the payload's stance, then the optional's
+pool : Payload move[0..] storage type MyStorage immutable move
+                                              // element stance; dimensions; storage; array qualifiers and stance
+item : MyItem copy via move                   // a by-value parameter: its stance, then via
 ```
+
+A stance that lands after `&` through an alias or a generic applies to the
+nearest layer that can carry one, the referred-to value, as
+[type aliases](transfer-stances.md#type-aliases) explains.
 
 A formatter may normalize ordering, spacing, and layout. It must not add or
 remove explicit qualifiers. A linter may identify compatible restatement or an
@@ -510,22 +579,56 @@ explicit default as redundant without changing source.
 
 ## Ordinary promise strengthening
 
-Ordinary views may narrow authority and strengthen the promise made by the new
-path:
+An `immutable` path promises its holder that the value does not change while
+the holder has the path. When the holder no longer has it, the promise no
+longer applies. `readonly` instead promises that this path makes no change.
+
+These views need no marker, because each new path either can change less than
+the original or is promised less about the value:
 
 - `writable` to `readonly`;
 - declaration-side `varying` to declaration-side `final`;
-- a mutable value to a readonly path; and
-- an immutable value to a readonly path.
+- a mutable value to a readonly path;
+- an immutable value to a readonly path; and
+- `immutable` to `mutable readonly`, when both name the same type: the new
+  holder is told the value may change and cannot change it.
 
-The reverse directions weaken promises and are not ordinary conversions:
+```zax
+frozen : Counter immutable = makeCounter()
+reader : Counter mutable readonly & = frozen        // fine: same type, no marker
+writer : Counter mutable writable & = frozen        // error: would break the promise to frozen's holders
+```
 
-- `readonly` to `writable`;
-- declaration-side `final` to declaration-side `varying`; and
-- `immutable` to `mutable`.
+`immutable` to `mutable writable` would let the new path break the promise
+made to every holder of the value, so it is never an ordinary conversion; it
+needs [`unsafe pliable`](#unsafe-pliable) or `unsafe cast`. Nor are
+`readonly` to `writable` or declaration-side `final` to declaration-side
+`varying`.
 
-Mutable or readonly state does not thereby become immutable. Readonly constrains
-one path; immutable makes a guarantee about one value lifetime.
+`mutable` to `immutable` is allowed when analysis proves that nothing writes
+the value while the `immutable` path is held. Being `readonly` does not help
+in this direction: a `mutable readonly` path still has to pass the same
+analysis, because a writable path may exist elsewhere:
+
+```zax
+counter : Counter mutable writable = makeCounter()
+snapshot : Counter immutable readonly & = counter   // fine: counter is not written while snapshot lives
+inspect(snapshot)
+
+counter.increment()                                 // fine: snapshot is no longer used
+```
+
+```zax
+counter : Counter mutable writable = makeCounter()
+snapshot : Counter immutable readonly & = counter
+counter.increment()                                 // error: counter is written while snapshot is held
+inspect(snapshot)
+```
+
+When analysis cannot settle whether anything writes the value during that
+time, for example because an opaque call receives a writable alias, a
+`safe<no-mutation-while-held>` claim vouches for it. Different `mutable` and
+`immutable` representations of a split type allow no conversion at all.
 
 Type-side final/varying is not an ordinary same-place authority conversion. An
 alias preserves the actual referent-place stance, even when its own
@@ -544,8 +647,7 @@ copy final : Payload = source
 An explicit `unsafe cast` may change qualification in either direction. Its
 written destination type states the complete result qualification, so it can
 produce mutable or writable pointer or reference access from immutable or
-readonly input, or add an `immutable` promise that a mutable value cannot make
-through an ordinary view:
+readonly input:
 
 ```zax
 source : Payload immutable = makePayload()
@@ -557,23 +659,22 @@ For a qualification change on the same type, prefer
 bypasses them locally. Complete `unsafe cast` behavior is defined by
 [Zax conversions and casts](casting.md#qualification).
 
-An ordinary mutable alias cannot safely become an immutable alias. Other mutable
-aliases may still change the same value. Mutable-to-readonly access is safe
-because it constrains only the new path.
+Adding `immutable` to a mutable value does not need `unsafe cast`: analysis
+proves it, or a `safe<no-mutation-while-held>` claim vouches for it, as
+[ordinary promise strengthening](#ordinary-promise-strengthening) shows.
 
-A new immutable value may be produced safely from mutable input when the
-operation establishes the complete deep-immutability guarantee. This may
-involve:
+A new immutable value may also be produced from mutable input when the
+operation establishes the complete deep-immutability guarantee by itself. This
+may involve:
 
 - constructing an independent immutable value;
 - making a sufficiently independent copy; or
 - consuming mutable storage for which the compiler proves exclusive authority
   over all storage covered by the immutable guarantee.
 
-A consuming transition ends the former mutable capability. A scoped
-non-mutating view that later permits mutation again is readonly, not temporarily
-immutable. Exact uniqueness proofs, freezing operations, `copy` selection, cost
-visibility, and syntax remain future work.
+A consuming transition ends the former mutable capability. Exact uniqueness
+proofs, freezing operations, `copy` selection, cost visibility, and syntax
+remain future work.
 
 ## Construction and deep immutability
 
@@ -636,7 +737,7 @@ transition with a
 
 ```zax
 +++ replacement final : ()(
-  rhs : Input readonly &
+  rhs : Input readonly loan &
 ) = {
   // `_` initially contains the previous current-instance state.
 }
@@ -848,20 +949,23 @@ Function results are governed by the resolved prototype:
 
 - a returned pointer or reference carries the prototype's per-level
   qualifications;
-- a returned by-value value carries its declared value mutability; and
-- a completed result carries its declared transfer stance; and
+- a returned by-value value carries its declared value mutability;
+- a result's declared stance decides how the caller's destination is built
+  from it; and
 - the caller's destination introduces an independently resolved place.
 
 An inferred or generic result ultimately resolves to such a prototype. A
 worked-out generic type keeps the argument's qualifiers; see
 [supplying compile-time arguments](generics.md#supplying-compile-time-arguments).
 
-Captures preserve or strengthen the captured source qualifications and never
-inherit pliability implicitly. A reference capture behaves like an alias and
-does not silently inherit a destructive `move` or `last` declaration stance.
-The source stance used to construct a capture and the completed capture
-declaration's ordinary future stance are independent. Complete examples belong
-to
+A capture keeps the captured variable's qualifiers or makes them stricter, and
+never takes on `unsafe pliable` from it. A reference capture is a reference
+bound to one visible variable: when no stance is written, it takes its stance
+from that variable, as
+[references you declare](transfer-stances.md#references-you-declare) describes.
+The stance written when building a capture and
+the stance declared on the capture itself are separate; a stance declared on
+the capture is a requirement on later transfers from it. Complete examples belong to
 [Zax lambdas and callable composition](lambdas-and-callable-composition.md#source-stance-and-capture-stance-are-separate).
 
 Declaration-side replacement permission survives parameter binding, result
@@ -869,7 +973,7 @@ routing, and capture. A declaration-final argument cannot regain replacement
 authority merely because the parameter's referent type use remains varying:
 
 ```zax
-replaceThrough final : ()(target varying : MyType immutable writable varying &)
+replaceThrough final : ()(target varying : MyType immutable writable varying loan &)
 
 restricted final : MyType immutable writable varying & = value
 replaceThrough(restricted) // error: restricted may not delegate replacement authority
@@ -897,7 +1001,7 @@ representing the instance on which a type-defined function or operator acts.
 All three qualifier axes may constrain it and participate in candidate
 selection. Receiver transfer stance is an independent callable slot whose
 complete behavior is defined by
-[Zax transfer stances](transfer-stances.md#receiver-stance).
+[Zax transfer stances](transfer-stances.md#receivers).
 
 A receiverless type call to a `once bound` declaration uses the same declared
 receiver qualifications; it does not introduce another qualifier system. `_`
@@ -926,16 +1030,19 @@ MyType :: type {
 ```
 
 `_` has the declared receiver-operand qualifications like any other qualified
-place. `final` does not prohibit an operator named `=`. An operation involving
-`_` selects only candidates compatible with its final stance. Likewise,
-readonly prevents selection only of a candidate requiring writable access
-through that operand; it does not prohibit arbitrary effects elsewhere.
+place. `final` does not prohibit an operator named `=`. When the receiver is
+declared `final`, as in the example above, a call on `_` can use only
+functions that accept a `final` receiver. Likewise, when the receiver is
+declared `readonly`, a call on `_` cannot use a function that needs writable
+access through `_`; that does not stop the called function changing other
+things.
 
-An exact `move` or `last` receiver normally requires mutable value state through
-writable access when it may extract represented resources. The selected
-implementation receives that authority, but ordinary nested uses of `_` and its
-members return to `copy` stance unless explicitly renewed. Qualifier authority
-never increases merely because a transfer stance was accepted.
+A `move` or `last` version that takes resources out of `_` normally declares
+its receiver `mutable writable`, because taking a resource changes the value.
+Inside that version, a use of `_` or its members with no stance is still a
+copy; taking must be written, as in `_.buffer as move`. Writing a stance never
+changes the qualifiers: a `readonly` receiver stays readonly whatever stance
+the call wrote.
 
 Complete `.=` reconstruction requires type-side varying, declaration-side
 varying, and writable. It may replace a mutable or immutable resident. It is
@@ -996,7 +1103,7 @@ and protected barriers are defined by
 `?` forms an outward qualification layer:
 
 ```zax
-T q0 ? q1 * q2
+T q0? q1 * q2
 ```
 
 This reads as a `q2` pointer to a `q1` optional wrapper containing a `q0` boxed
@@ -1136,22 +1243,33 @@ member lifetimes. Complete admissibility and lens behavior belongs to
 
 ## Array and slice qualification
 
-An immutable array may still occupy a writable varying place:
+An owning array has two qualified layers: its elements, qualified before `[`,
+and the array itself, qualified after `]`. They are independent, as an
+optional's wrapper and payload are:
+
+```zax
+roster : MyMessage mutable[8] immutable      // fixed length; elements may change
+roster[0] = fresh()                          // fine: the elements are mutable
+roster.resize(9)                             // error: the array is immutable
+```
+
+`immutable` after `]` prevents changing the array's length, capacity,
+suggestion, or storage during the current array lifetime; `immutable` before
+`[` prevents changing the elements. An immutable array may still occupy a
+writable varying place:
 
 ```zax
 myArray varying :
   Integer[4 in 4..10] immutable writable varying = [ 1, 2, 3, 4 ]
 
-myArray[0] = 10   // error: mutates the immutable array
-myArray.resize(6) // error: mutates the immutable array
+myArray.resize(6) // error: changes the current immutable array
 myArray .= replacement
 // valid reconstructive replacement when the contracts match
 ```
 
-`immutable` prevents changing elements, length, capacity, suggestion, or
-storage during the current array lifetime. Type-side `varying`,
-declaration-side `varying`, and `writable` together still permit ending that
-lifetime and constructing a complete successor array in the same place.
+Type-side `varying`, declaration-side `varying`, and `writable` together
+permit ending the current array's lifetime and constructing a complete
+successor array in the same place.
 
 A slice has two separately controlled things:
 
@@ -1168,9 +1286,8 @@ Words before `[]` govern element access. Words after `[]` govern the slice
 window itself. A readonly window cannot be narrowed through that path, but an
 independently writable element path may still change an element.
 
-An owning array directly contains its elements, so making the array immutable
-also constrains contained element state. A slice only borrows elements; its
-window qualification does not replace their qualifications.
+A slice only borrows elements; its window qualification does not replace
+their qualifications.
 
 Creating or copying a slice can keep or reduce existing authority. It cannot
 turn readonly elements writable, make immutable state mutable, permit
@@ -1236,20 +1353,23 @@ qualified boxed layer as described above.
 ## Transfer and destruction
 
 A final live place cannot be ordinarily replaced, but final does not freeze the
-resources contained by its current mutable value. A selected `move` or `last`
-consumer may transfer resources from a final place when:
+resources contained by its current mutable value. A `move` or `last`
+constructor or function may take resources from a value in a final place
+when:
 
 - the current value is mutable;
 - the access path is writable; and
-- the exact consumer accepts that stance.
+- the call writes `as move` or `as last`, and the function or constructor
+  chosen accepts that stance.
 
-`move` leaves a live moved-from source. `last` leaves a live destruction-valid
-terminal source. Neither stance itself ends the outer lifetime or replaces its
-place.
+After `move`, the value is still a usable value. After `last`, it is finished:
+it can only be destroyed or replaced. Neither ends the variable's lifetime or
+gives the place a new value.
 
-Readonly or immutable source does not acquire ordinary resource-extraction
-authority merely because `move` or `last` is offered. Unusual readonly contracts
-remain possible only when their actual behavior respects those qualifications.
+Writing `move` or `last` does not let anyone take resources out of a readonly
+or immutable value. A `move` or `last` operation on a readonly source is still
+possible when taking the resource does not change the value, for example
+when the resource lives outside the value and the source only refers to it.
 
 During destruction, the current instance receives terminal mutable and writable
 authority without requiring `unsafe pliable`. Destruction may dismantle the
@@ -1325,9 +1445,10 @@ Diagnostics should:
   unavailable; and
 - distinguish an incomparable transfer from a strictly worse match.
 
-Canonical ordering is a formatting rule, not semantic precedence. Formatters
-preserve explicit qualification. Linters may identify compatible restatement or
-explicit defaults as redundant.
+Canonical ordering does not give one word precedence over another, but it is
+enforced: the compiler rejects words out of order. Formatters may fix the
+order and preserve explicit qualification. Linters may identify compatible
+restatement or explicit defaults as redundant.
 
 ## Costs and risks
 
@@ -1379,3 +1500,10 @@ Later work may refine syntax and adjacent mechanisms while preserving:
 
 Pointer repointing remains distinct from pointee replacement. References never
 rebind.
+
+Future work on path-based immutability owns which derived paths count as still
+holding an `immutable` path (copies of the reference, member references, and
+pointers formed from it), exactly where a conflicting write is reported, how
+construction authority and future threading rules interact with the path
+meaning, and a separate form for a value that never changes at all, rather
+than only while a path is held.

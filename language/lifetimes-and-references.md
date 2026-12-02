@@ -131,31 +131,21 @@ Complete behavior is in [Zax `using`](using.md#resource-entries).
 The details of pointer-owned dynamic paths are in
 [Zax pointers, allocation, and arenas](pointers-and-arenas.md).
 
-A raw pointer still owns no path, but a declaration may independently schedule
-the disposition of an allocation it creates:
+A raw pointer whose stance is `move` or `last` owns its allocation and frees
+it; a borrowing raw pointer only holds an address:
 
 ```zax
-scheduled : Document * = @
-alias : Document * = scheduled
+owner : Document * last = @
+view : Document * = owner.
 ```
 
-The allocation path is bounded by `scheduled`'s declaration life path unless
-its disposition responsibility is transferred. `alias` copies only the raw
-address and cannot safely outlive that path.
+The allocation path is bounded by `owner`'s life path unless its ownership is
+handed over with `as last`. `view` copies only the address and cannot safely
+outlive that path.
 
-Replacing or resetting `scheduled` ends the old allocation path according to its
-recorded disposition and invalidates dependent aliases. A terminal transfer
-leaves `scheduled` vacant; its later scheduled cleanup is therefore a no-op.
-
-An open-ended raw allocation has no declaration-attached owner:
-
-```zax
-manual : Document * = @<
-```
-
-Its lifetime remains safe only when analysis proves another owner or a complete
-manual `reset` protocol. An opaque relationship may require narrow unsafe
-responsibility; a known-ended or known-interior path is rejected.
+Replacing or resetting `owner` ends the old allocation path and invalidates
+borrowers such as `view`. Handing ownership on with `as last` leaves `owner`
+vacant, so its cleanup at the end of its scope frees nothing.
 
 ## References borrow one fixed place
 
@@ -179,7 +169,7 @@ reference target place       = permanently fixed
 resident instance in place   = may change when the place is varying
 ```
 
-No safe operation, unsafe assertion, transfer stance, cast, capture, parameter
+No safe operation, safety claim, transfer stance, cast, capture, parameter
 mapping, or result mapping can retarget an existing reference.
 
 Constructing another reference is not rebinding:
@@ -234,9 +224,11 @@ Safe use requires proof that:
 - no forbidden lifecycle transition overlaps the access; and
 - the access path retains the required qualifications and permissions.
 
-When the compiler cannot prove a genuinely valid relationship, a narrow unsafe
-assertion may accept responsibility. Unsafe source cannot create ownership,
-extend a path, rebind a reference, or make a known-absent instance exist.
+When the compiler cannot prove a genuinely valid relationship, for example
+because it loses track of where a reference's target came from, a narrow
+`safe<lifetime-escape>` claim may accept responsibility. No claim can create
+ownership, extend a path, rebind a reference, or make a known-absent instance
+exist.
 
 ## Mutation and replacement
 
@@ -293,18 +285,27 @@ record varying : MyRecord immutable writable varying
 countView : Integer readonly & = record.count
 
 record .= makeReplacement()
-inspect(countView) // error: the referenced member was renewed
+inspect(countView) // intent error: countView was formed from the old count
 ```
 
-This remains a safe-language error even when:
+The code is defined: `countView` still names the `count` member place, and
+that place now holds the new member instance. What is surprising is that the
+reference now observes a different lifetime than the one it was formed from,
+so the compiler asks whether that was meant. When it was, acknowledge it:
 
-- the member has a trivial representation;
-- the address did not change; and
-- low-level access to the successor would be technically possible.
+```zax
+intent<reference-tracks-replacement>{
+  inspect(countView)   // observes the new count, as intended
+}
+```
 
-A narrow unsafe permission may deliberately use the fixed member-place
-reference to reach a completely established successor. It accepts the logical
-renewal boundary; it does not claim that the old member instance survived.
+The acknowledgement is required even when the member has a trivial
+representation and the address did not change. It does not claim that the old
+member instance survived. Interior pointers have a parallel acknowledgement,
+`intent<inner-pointer-tracks-replacement>`, written where the pointer is
+formed rather than where it is used, as
+[pointers, allocation, and arenas](pointers-and-arenas.md#interior-pointers)
+describes.
 
 Complete replacement and member renewal are defined by
 [Zax construction, replacement, and destruction](construction-and-destruction.md).
@@ -327,14 +328,14 @@ value does not:
 
 ```zax
 Link :: type {
-  target : Node &
+  target : Node loan &
 }
 
 Graph :: type {
   link own : Link
 }
 
-inspectGraph final : ()(graph : Graph readonly &) = {
+inspectGraph final : ()(graph : Graph readonly loan &) = {
   inspect(graph.target)            // published path to the reference member
   inspect(graph.link.target.value) // explicit traversal to the referent
   inspect(graph.value)             // error: publication stops before the referent
@@ -357,7 +358,7 @@ Car :: type {
   engine : Engine
 }
 
-recover final : (car : Car & ?)(engine : Engine &) = {
+recover final : (car : Car loan & ?)(engine : Engine loan &) = {
   return engine tracked outer cast Car.engine
 }
 ```
@@ -365,9 +366,9 @@ recover final : (car : Car & ?)(engine : Engine &) = {
 A `tracked outer cast` returns an optional reference because an `Engine &` might
 name a standalone engine or an engine stored somewhere other than `Car.engine`.
 It explicitly uses the `outer tracked` placement capability to perform that
-checked operation. `unsafe outer cast` skips the check and makes the programmer
-responsible for the provenance claim. No outer-cast form can use an expired
-origin or revive an ended resident.
+checked operation. A plain `outer cast` inside `safe<exact-origin>{...}` skips
+the check and makes the programmer responsible for the provenance claim. No
+outer-cast form can use an expired origin or revive an ended resident.
 
 A selected contract may instead require a site-specific exact-origin proof:
 
@@ -379,7 +380,7 @@ LocalCar :: type {
   engine : LocalEngine
 }
 
-inspectCar final : ()(car : LocalCar &) = {
+inspectCar final : ()(car : LocalCar loan &) = {
   engine : LocalEngine & = car.engine
   sameCar : LocalCar & = engine outer cast LocalCar.engine
   inspect(sameCar)
@@ -398,6 +399,24 @@ another `LocalEngine`.
 
 Complete forms and costs belong to
 [Zax composition](composition.md#outer-casting-to-an-immediate-container).
+
+### Contract members
+
+A reference or borrowing pointer to a [contract](contracts.md) borrows a
+contract fulfill member inside its container, like any member reference. The
+contract member as a whole can never be copied or moved out of its container;
+its stored members follow their own stances, as members do anywhere. Because
+the reference only borrows, the container must outlive every copy of the
+reference that is passed, stored, or returned, under the ordinary rules:
+
+```zax
+pick final : (result : Drawable readonly loan & dynamic)(
+  first : Drawable readonly loan & dynamic,
+  second : Drawable readonly loan & dynamic
+) = {
+  return first      // a returned loan, tied to the first argument's origin
+}
+```
 
 ### Optional payloads
 
@@ -564,7 +583,7 @@ storage:
 
 ```zax
 inspect final : ()(
-  input : Document readonly &
+  input : Document readonly loan &
 ) = {
 }
 ```
@@ -637,6 +656,19 @@ is elided into a longer-lived outer destination. `resultA` is destroyed when the
 inner result mapping completes. The unified `resultB` survives until the outer
 destination ends, so the observable order is `resultA` before `resultB`.
 
+Elision is usually optional. A `loan` result is the exception: nothing may be
+built from it, so the caller can receive it only as the same value, and the
+result must be built directly into the caller's variable, declared `loan`. Its
+life path is then the caller's variable's path from the start:
+
+```zax
+giveDevice final : (result : MyDevice loan)() = {
+}
+
+device : MyDevice loan = giveDevice()   // built directly into device; destroyed when device ends
+other : MyDevice = giveDevice()         // error: nothing may be built from a loan result
+```
+
 Elision does not reorder visible-prototype pre-body construction or the
 implementation's explicitly sequenced body and return construction. It changes
 which life path owns the unified value. Complete result-slot, destination-order,
@@ -668,7 +700,7 @@ The same rule applies to an exceptional reference result. Selecting its named
 outcome supplies the control distinction but grants no target lifetime:
 
 ```zax
-failure except : MyError readonly &
+failure except : MyError readonly loan &
 ```
 
 Its origin must survive the complete handler or forwarding consumer. `catch`
@@ -679,9 +711,9 @@ The compiler tracks the returned target place and its origin:
 
 ```zax
 returnInput final : (
-  result : MyValue readonly &
+  result : MyValue readonly loan &
 )(
-  input : MyValue readonly &
+  input : MyValue readonly loan &
 ) = {
   return input
 }
@@ -698,24 +730,50 @@ Commonly provable origins include:
 
 ### Receiver-origin `self`
 
-A reference or pointer result declared `self` promises that every returning path
-returns exactly the invocation receiver `_`:
+A reference result declared `self` promises that every `return` hands back
+exactly the receiver `_`:
 
 ```zax
-tune final : (
-  result self : Engine &
-)(profile : Profile readonly &) = {
-  apply(_, profile)
-  return _
+Engine :: type {
+  tune final : (
+    result self # : Engine &
+  )(profile : Profile readonly loan &) = {
+    apply(_, profile)
+    return _
+  }
 }
 ```
 
-The compiler verifies the receiver origin. It does not infer `self` into an
-undeclared public contract, and `self` never describes a copied result.
+The compiler checks that promise. It never infers `self` for a function that
+does not declare it, and a function that returns a copy of its receiver does
+not have a `self` result. A `self` result is always a reference, never a
+pointer.
 
-Composition may use this proof to map a contained receiver reference back to an
-outer receiver whose relationship is already known. An arbitrary non-receiver
-reference does not gain that mapping. General contracts stating that a result
+The result refers to the caller's own variable, so it is valid for as long
+as that variable is. It is the variable exactly as the caller wrote it:
+any stance written on the call, any stance declared on the variable, any
+`loan` it was reached through, and its qualifiers all still apply. Using the
+result behaves exactly like writing the receiver again:
+
+```zax
+engine : Engine move
+profile : Profile
+
+engine.tune(profile).start()   // fine: start's receiver has no stance, so it only lends engine
+spare : Engine = engine.tune(profile)
+// error: like spare : Engine = engine, a copy from a place declared move
+moved : Engine = (engine as move).tune(profile)
+// fine: like moved : Engine = engine as move
+```
+
+How the declaration is written is explained in
+[function invocation](function-invocation.md#receiver-origin-self-results),
+and how stances travel along a chain in
+[transfer stances](transfer-stances.md#self-results-carry-the-callers-variable).
+
+Composition may use this promise to map a call on a contained member back to
+the outer value that contains it. An arbitrary non-receiver reference does
+not get that mapping. General contracts stating that a result
 originates from one particular input remain future callable-contract work. See
 [Zax composition](composition.md#the-self-result-contract).
 
@@ -723,7 +781,7 @@ A local cannot escape its invocation path:
 
 ```zax
 badView final : (
-  result : MyValue readonly &
+  result : MyValue readonly loan &
 )() = {
   local : MyValue
   return local // error: local is destroyed when this call completes
@@ -744,33 +802,44 @@ contracts, but that future need does not make an unproved result valid.
 
 ## Capture and stored references
 
-Lambda capture defaults to `copy`, even when the captured name is a reference:
+Lambda capture defaults to `copy`, even when the captured name is a `copy &`
+reference:
 
 ```zax
 source : Document
-view : Document readonly & = source
+view : Document readonly copy & = source
 
 callback := [[ view ]] ()() {
-  inspect(view) // observes a Document copied into the capture path
+  inspect(view) // reads the Document copied into the lambda
 }
 ```
 
-The lambda owns that copied `Document` in its capture path. If the referent is
-not copyable, ordinary capture is unavailable.
+The lambda owns that copied `Document`. If the value `view` refers to cannot
+be copied, a copy capture is an error. A `loan` reference never allows the
+value it refers to to be copied, so capturing it by copy is an error too;
+capture it by reference instead.
 
 An explicit reference capture instead constructs another reference bound to the
 original place. It:
 
 - does not extend or own the target path;
 - must be proved valid for every invocation;
-- may not silently inherit destructive `move` or `last` stance; and
-- defaults ordinary nested use to `copy`.
+- takes its stance from the captured variable when no stance is written,
+  like any reference bound to one visible value: `copy` from a `copy`
+  variable, and `loan` from a variable declared `move` or `last`, so it
+  cannot take from such a variable unless its owner writes that stance at
+  the capture; and
+- can never allow more than the captured variable allows: a capture of a
+  `loan` is a `loan`, and a variable declared `move` cannot be captured by a
+  reference that may copy it.
 
 Reference capture states its destination explicitly:
 
 ```zax
-callback := [[ view: borrowed : & ]] ()() {
-  inspect(borrowed)
+loanedView : Document readonly loan & = source   // written loan: nothing may be built through it
+
+callback := [[ loanedView: borrowed : & ]] ()() {
+  inspect(borrowed)                              // fine: borrowed is still a loan
 }
 ```
 
@@ -789,37 +858,36 @@ to
 
 ## `move`, `last`, and reference lifetime
 
-Transfer stance and lifetime validity are independent.
+A stance and a reference's lifetime are separate questions.
 
-A reference-shaped `move` or `last` parameter grants the selected synchronous
-consumer authority over caller-owned storage:
+A `move` or `last` reference parameter lets the function take from the
+caller's value during the call:
 
 ```zax
 consume final : ()(
-  input : Resource mutable writable & last
+  input : Resource mutable writable last &
 ) = {
-  inspect(input) // named input ordinarily offers copy
+  inspect(input) // no stance written: input was given last, which forbids a copy, so it is lent
   transfer(input.handle as last)
 }
 ```
 
-`move` and `last` change resource authority and source state. They do not rebind
-the reference or by themselves end the outer place.
+Taking from the value changes what the caller's variable holds afterward. It
+does not make `input` refer to anything else, and it does not end the caller's
+variable.
 
-Explicit renewal may create another terminal-stanced reference:
+A function can make another reference that may take with `last`, by writing
+the stance:
 
 ```zax
 stored :
-  Resource mutable writable & last = (input as last)
+  Resource mutable writable last & = (input as last)
 ```
 
 That declaration is viable only when independent lifetime analysis also proves
-the target outlives `stored`. Named use of `stored` again offers `copy` unless a
-later consumer explicitly renews `as last`.
-
-The legacy `lease` concept has no remaining language role. Fixed reference
-binding, synchronous borrowing, pointer ownership, copy-default named use, and
-explicit destructive renewal cover its useful behavior.
+the value outlives `stored`. Its declared `last` is a requirement: lending
+`stored` needs no stance, but every transfer from it must be written
+`as last`.
 
 ## Thread boundary
 
@@ -848,7 +916,7 @@ ownership, weak observation, cross-thread lifetime accounting, or
 allocation-backed continuation selects an explicit pointer strategy and pays its
 visible costs.
 
-Compiler debugging modes may instrument unsafe claims or lifecycle state. Such
+Compiler debugging modes may instrument safety claims or lifecycle state. Such
 checks are tooling, not language guarantees.
 
 ## Diagnostics
@@ -861,7 +929,8 @@ Diagnostics should identify:
   the use;
 - the later conflicting use;
 - any permission lost through an alias, parameter, result, or capture; and
-- whether the operation is unproved, a defined unsafe boundary, or impossible.
+- whether the operation is unproved and can take a `safe<...>` claim, needs an
+  `unsafe` form, or is impossible.
 
 Representative errors include:
 

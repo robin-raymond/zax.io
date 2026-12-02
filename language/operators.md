@@ -44,7 +44,7 @@ Zax distinguishes:
 - **mixfix operators**, one operation selected from a tree containing several
   recognized components and operand holes.
 
-The reserved `@`, `@!`, `@<`, and `@!<` spellings are
+The reserved `@` and `@!` spellings are
 **declaration-bound allocation initializers**. They use the symbolic token
 catalog but are not ordinary open unary operators: a declaration supplies the
 resident type and pointer result role, and user declarations cannot overload
@@ -568,8 +568,8 @@ Declaration or partial provenance supplies no preference among declarations on
 the receiver: equal or incomparable surviving candidates are ambiguous. A
 granted partial's operators compete with the receiver's own on equal terms.
 
-A uniquely best bodyless, `forbidden`, unsupported generated/default, or
-otherwise unavailable declaration reports an unavailable operation. Selection
+A uniquely best `forbidden`, unsupported generated/default, or otherwise
+unavailable declaration reports an unavailable operation. Selection
 does not silently fall through to a weaker candidate.
 
 The complete shared relation is defined by
@@ -591,6 +591,13 @@ combined := customLeft + customRight
 ```
 
 Several results do not become an implicit tuple or structural value.
+
+An operator's results route into call inputs like any callable's, with one
+difference. An operator expression is a single expression node, so it is never
+a forwarded result sequence. Built-in operator results are also incidental,
+which means they always bind by position.
+[Operator result shapes](function-invocation.md#operator-result-shapes) shows
+both effects.
 
 ### Outward result flow
 
@@ -926,33 +933,36 @@ Complete Nothing-instance and unavailable-function behavior belongs to
 The protected post-unary phrase forms:
 
 ```zax
+source as loan
 source as copy
-source as deep
 source as move
 source as last
+source as deep
 ```
 
-preserve the source's complete value shape and restate one offered transfer
-stance for the immediate consumer.
+keep the value's type unchanged and state one transfer stance for the
+function or constructor that receives it. `as loan` allows only a parameter
+or receiver that borrows `source` as a loan, so a reader sees that `source` as
+a whole is not copied, moved, or taken. Its members follow their own stances.
 
-The form itself performs no `copy`, `move`, destruction, or runtime call because
-it only changes the stance available to selection. A selected constructor,
-assignment, parameter, result slot, receiver-qualified function, or another
-consumer produces any source effect after accepting the stance.
+The form itself copies, moves, destroys, and calls nothing. It only decides
+which functions and constructors the compiler may choose. The constructor,
+assignment, or function that is chosen does the work and decides what
+`source` holds afterward.
 
-These forms are distinct from binary conversion:
+These forms are distinct from conversion to a type:
 
 ```zax
-converted := source as DestinationType
-moved := source as move
+converted := source as DestinationType   // conversion: builds a DestinationType
+moved := source as move                  // stance: source is still a Source;
+                                         // nothing is converted
 ```
 
-Candidate-tree formation recognizes a complete destination type argument for the
-binary form and one exact protected post-unary phrase for the stance form. The
-source does not require an exact phrase fence.
+The parser tells the two apart by the word after `as`: a type for a
+conversion, or one of the five stance words.
 
-Complete `copy`/`deep`/`move`/`last` meaning, fallback, declaration stance,
-receiver behavior, and source state are defined by
+What each stance means, fallback, declared stances, receivers, and what state
+the original is left in are explained in
 [Zax transfer stances](transfer-stances.md).
 
 ### Opaque type probes and transfer
@@ -961,10 +971,11 @@ receiver behavior, and source state are defined by
 `OpaqueObserver`, and `OpaqueReferenceObserver`. It creates no pointer or
 reference, transfers nothing, and grants no liveness proof.
 
-`unsafe transfer (opaqueOwner as last)` is the protected unchecked ownership
-recovery form. It reconstructs typed ownership from allocation metadata rather
-than reinterpreting pointer bits. Complete behavior belongs to
-[Zax pointers, allocation, and arenas](pointers-and-arenas.md#type-erased-ownership-and-observation).
+Recovery without the type check writes the ordinary `opaqueOwner as last`
+inside a `safe<opaque-type>{...}` claim. It reconstructs typed ownership from
+allocation metadata rather than reinterpreting pointer bits. Complete behavior
+belongs to
+[Zax pointers, allocation, and arenas](pointers-and-arenas.md#safe-owner-recovery).
 
 ### Protected structural forms
 
@@ -996,16 +1007,15 @@ reset optionalValue
 (reset optionalValue) .= [{}]
 ```
 
-For a pointer, `reset` releases the allocation, ownership, observation, or
-scheduled-disposition relationship for which the pointer or its declaration has
-authority, then leaves the pointer vacant:
+For a pointer, `reset` releases the allocation, ownership, or observation the
+pointer holds, then leaves the pointer vacant:
 
 ```zax
 reset pointer
 ```
 
-An open-ended raw pointer requires allocation-root and disposition-authority
-proof or narrow unsafe responsibility. Complete pointer behavior is defined by
+`reset` frees, so it is an error on a borrowing raw pointer (`*`, `* copy`, or
+`* loan`), which holds nothing to free. Complete pointer behavior is defined by
 [Zax pointers, allocation, and arenas](pointers-and-arenas.md#resetting-a-pointer).
 
 For a varying function value, `reset` releases its callable representation and
@@ -1016,12 +1026,11 @@ false. Complete behavior belongs to
 ### Raw pointer vacate
 
 `vacate pointer` is a protected pre-unary phrase for raw pointers. It discards
-the address and installs vacancy without disposition. Plain use requires a
-proved non-owning relationship; `unsafe vacate` accepts responsibility for an
-opaque but potentially valid external relationship.
+the address and installs vacancy without freeing anything. On a borrowing raw
+pointer it is always safe. On an owning raw pointer (`* move` or `* last`) it
+drops the responsibility for freeing, so it must be written `unsafe vacate`.
 
-Managed pointers and any use that would guarantee a leak reject the form even
-under `unsafe`. Complete behavior belongs to
+Managed pointers reject the form even under `unsafe`. Complete behavior belongs to
 [Zax pointers, allocation, and arenas](pointers-and-arenas.md#vacating-a-raw-pointer).
 
 ### Protected transfer-source operations
@@ -1161,7 +1170,7 @@ result marker:
 
 ```zax
 operator binary '+=' final : (
-  total # : MyValue writable &
+  total # : MyValue writable loan &
 )(
   rhs : MyValue
 ) = { … }
