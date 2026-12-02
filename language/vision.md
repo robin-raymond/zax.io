@@ -93,7 +93,9 @@ associated with types, polymorphism, and other useful techniques may still
 exist, but they do not require a traditional object-oriented model.
 Current named containment, data publication, expected-type projection, behavior
 exposure, abstract fulfillment, and outer casting are described by
-[Zax composition](composition.md).
+[Zax composition](composition.md). Polymorphism without inheritance, with
+explicitly chosen static or dynamic dispatch, is described by
+[Zax contracts](contracts.md).
 
 Structural typing is an intended direction for reducing rigid nominal
 relationships. [Zax structural shapes and compatibility](structural-shapes-and-compatibility.md)

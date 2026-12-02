@@ -6,7 +6,7 @@
 | Audience | Human developers adding behavior or state to types they did not write, and type authors deciding what others may add to theirs |
 | Applies To | `partial` declarations, visibility grants, name resolution between a type and its partials, `seal` categories, added storage and its lifecycle, hook points, and storage added from other modules; not a formal grammar, ABI, or compiler mapping |
 | Implementation State | Not established by this repository |
-| Owns | The partial mental model; `expose partial` and `own partial`; name resolution among a type, its partials, and outside code; `seal` categories and their defaults; inclusion and lifecycle of partial storage; hook points and their calls; `seal open storage module` |
+| Owns | The partial mental model; `expose partial` and `own partial`; name resolution among a type, its partials, and outside code; `seal` categories and their defaults; inclusion and lifecycle of partial storage; fulfill members added by a partial; hook points and their calls; `seal open storage module` |
 | Does Not Own | General abstract roles and fulfillment ([composition](composition.md)); general construction, replacement, and destruction ([construction and destruction](construction-and-destruction.md)); import injection itself ([namespaces and modules](namespaces-and-modules.md)); the intent category registry ([intent acknowledgements](intent-acknowledgements.md)); the execution context itself ([execution context](execution-context.md)) |
 | Source / Provenance | Legacy partial-type notes and extension pressure, reconciled with current operator, composition, module, and lifecycle design |
 | Supersedes | The retired root partial-types page |
@@ -657,12 +657,68 @@ A replacement constructor with parameters in a partial is an error, because
 nothing could supply its arguments. A partial that needs the incoming values
 uses a hook that the type's own replacement constructor calls.
 
+## Contract fulfill members in a partial
+
+A partial can add a fulfill member, of a [contract](contracts.md) or of a
+[type with roles](composition.md#abstract-roles-and-explicit-fulfillment), and
+fulfill that member's roles. The member is added storage, so the type must
+open `storage`. Functions that fulfill roles are added functions, so `callable`
+must be open too, which it is by default:
+
+```zax
+MyDrawing :: partial Library.MyCatalog {
+  drawing static fulfill : Drawable
+
+  draw final fulfill drawing : ()() readonly = {
+  }
+
+  label fulfill drawing : String
+}
+```
+
+Like every name a partial adds, `drawing` is visible only where `MyDrawing` is
+granted. Code there passes a catalog as a `Drawable` by naming the member:
+
+```zax
+// with MyDrawing granted
+drawOne(myCatalog.drawing as static)   // fine
+drawOne(myCatalog as static)           // error: without a member name, `as static` ignores members added by partials
+drawAll(myCatalogs)                    // error: MyCatalog does not satisfy Drawable
+```
+
+A contract member added by a partial never counts toward
+[`satisfies`](contracts.md#generic-code-over-many-values), and
+`myCatalog as static` or `myCatalog as dynamic` written without a member name
+never finds it. A generic's `requires` is
+worked out once for each type and reused everywhere, including inside generic
+code that has no grant for the partial, so the answer cannot depend on which
+partials a scope has granted. Wherever the partial is granted, the type still
+gets static or dynamic dispatch through the named member.
+
+A partial may fulfill roles only of members it adds itself, and the roles of
+[hook points](#hooks). It cannot fulfill a role of a member that the type
+declares:
+
+```zax
+MyEditor :: type {
+  doc static fulfill : Document           // error: MyEditor must fulfill doc's required role save itself
+}
+
+MyEditorSaving :: partial MyEditor {
+  save final fulfill doc : ()() = {      // error: doc is MyEditor's own member, not one this partial added
+  }
+}
+```
+
+A type's own definition fulfills the roles of the type's own fulfill members.
+No partial can do it, even one in the type's own module.
+
 ## Hooks
 
 A type cannot call a partial's functions, because its body never sees its
 partials. A **hook point** is the one deliberate route from a type to its
-partials: a contract of `abstract` roles that the type calls and that any
-number of partials may fulfill.
+partials: a member whose type declares `abstract` roles that the type calls and
+that any number of partials may fulfill.
 
 ```zax
 MyCatalog :: forward type
@@ -694,7 +750,7 @@ MyCatalog :: type seal open storage {
 MyTagging :: partial MyCatalog {
   tag : String = "none"
 
-  onAssign fulfill hooks.assign private final : ()(
+  onAssign private final fulfill hooks.assign : ()(
     rhs : MyCatalog readonly loan &
   ) writable = {
     _.tag = rhs.tag
@@ -705,14 +761,17 @@ MyTagging :: partial MyCatalog {
 Now `MyCatalog`'s hand-written `=` copies `tag` too.
 
 `hooks partial : MyCatalogHooks` declares the hook point. A partial takes part by
-naming the hook point's roles with `fulfill`, just as a composition fulfillment
-names the path of the role it satisfies. `MyTagging` fulfills the required
+fulfilling the hook point's roles with `fulfill`, in the same forms as any
+[composition fulfillment](composition.md#writing-a-fulfillment):
+`onAssign private final fulfill hooks.assign` names the role's full path because
+the declaration has another name, and a declaration named `assign` could write
+`assign private final fulfill hooks`. `MyTagging` fulfills the required
 `hooks.assign` and leaves the optional `hooks.construct` unfulfilled. A partial
 can name only a hook point it can see, so a hook point meant for partials is not
 `private`.
 
 Because a role is identified by its path, one type can offer several hook points
-with the same contract, and a partial chooses among them by name:
+with the same type, and a partial chooses among them by name:
 
 ```zax
 MyCatalog :: type seal open storage {
@@ -722,7 +781,7 @@ MyCatalog :: type seal open storage {
 }
 
 MyAuditing :: partial MyCatalog {
-  onAudit fulfill auditHooks.assign private final : ()(
+  onAudit private final fulfill auditHooks.assign : ()(
     rhs : MyCatalog readonly loan &
   ) writable = {
     // ...
@@ -744,15 +803,26 @@ How hook points behave:
   either order.
 - **Callable roles without results.** Hook calls return nothing. Calling a role
   that has a result through a hook point is an error, because there is no way to
-  combine several answers. For the same reason, a hook-point contract cannot
+  combine several answers. For the same reason, a hook point's type cannot
   contain value roles.
+- **A hook point's type is declared with `type`, not `contract`.** A
+  [contract](contracts.md)'s own functions call its roles expecting one
+  container to supply each fulfillment, but a hook point runs each call on zero
+  or many partials' fulfillments with no combined result.
+- **Stored members are allowed.** A hook point's type may declare ordinary
+  stored members. Each instance of the containing type holds one copy of them,
+  inside the hook-point member, not one copy per partial, under the usual
+  visibility rules. For
+  example, if `MyCatalogHooks` declared `changed : Boolean = false`, several
+  partials' assign hooks could each set `_.hooks.changed`. Stored members can
+  serve any purpose; this is only one example.
 - **The receiver is the instance.** A hook body is
   [`bound`](declarations-and-bindings.md#bound-and-unbound-function-storage), so
   `_` is the `MyCatalog` instance and needs no extra parameter.
 - **Private state through parameters.** A hook body sees only the type's
   non-private surface. When a partial needs private state, the type passes it as
-  hook parameters, which makes the contract the type's deliberate interface to
-  its partials.
+  hook parameters, which makes the hook point's type the type's deliberate
+  interface to its partials.
 - **`final` or `varying` fulfillment.** A role that writes no stance has an
   ordinary `varying` type side, and a `final` fulfillment is compatible with
   it, as described in
@@ -779,7 +849,7 @@ MyCatalog :: type seal open storage {
 }
 ```
 
-There are legitimate reasons for it. A contract may be shared by several types
+There are legitimate reasons for it. A hook point's type may be shared by several types
 that each use only some roles, or the calls may not be written yet. The error
 concerns the type's calls, so it applies to optional and required roles alike.
 The acknowledgement encloses the hook-point declaration and covers every role of
@@ -821,6 +891,11 @@ A type declared with `seal open storage module` has its fulfillments fixed only
 when the whole application is assembled, which is after all compile-time code
 has run. For such a type the question cannot be answered at compile time and is
 an error; check at runtime instead, or close the type's storage.
+
+A [contract](contracts.md#optional-and-relaxed-roles) uses the same question
+for its optional roles, and also has a form without `compile`,
+`if _.notify is fulfilled`, which code shared under dynamic dispatch answers by
+checking the dispatcher at run time.
 
 ## `once` in partials
 
@@ -893,8 +968,14 @@ Diagnostics should distinguish:
 - a mid-block grant that redirects a call without acknowledgement;
 - an injected `expose partial` without acknowledgement;
 - an uninvoked hook role without acknowledgement;
-- a hook call to a role that has a result, or a value role in a hook-point
-  contract;
+- a hook call to a role that has a result, or a value role in a hook point's
+  type;
+- a hook point whose type is a contract;
+- a partial fulfilling a role of a member that the type itself declares, naming
+  the type's member;
+- `satisfies` or an `as static` shorthand that fails only because the
+  contract member was added by a partial, saying so and suggesting the member
+  name;
 - a required hook role left unfulfilled by a partial that fulfills another role
   of the same hook point;
 - `seal open storage module` without acknowledgement; and
@@ -914,8 +995,8 @@ The following changes are source- or behavior-visible:
 - adding, removing, or reordering storage partials changes layout, structural
   compatibility, and lifecycle work;
 - opening or closing a `seal` category changes which partials are valid;
-- adding a required role to a hook contract breaks partials that fulfill any of
-  its roles; and
+- adding a required role to a hook point's type breaks partials that fulfill
+  any of its roles; and
 - exporting or no longer exporting a partial changes which modules can grant it.
 
 Source order never breaks an ambiguity between partials.

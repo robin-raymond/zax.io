@@ -771,6 +771,33 @@ The adapter may map `source` to `source.fuel` automatically because `fuel` is
 `preferred`; `own` alone would not authorize that mapping. A written body may
 always pass `source.fuel` explicitly without declaring a preferred route.
 
+### Contract parameters
+
+A [contract](contracts.md) parameter is always a borrowing reference or
+pointer to a contract fulfill member inside the caller's value, so its stance
+is always `loan`. At every call, the caller writes `as static` or `as dynamic`
+to choose how calls inside the function use the caller's fulfillments:
+
+```zax
+drawOne final : ()(shape : Drawable readonly loan &) = {
+  shape.draw()
+}
+
+drawOne(myCircle as static)          // the compiler builds a copy of drawOne for myCircle's type
+drawOne(myCircle as dynamic)         // one shared drawOne; the reference holds a dispatcher (a table of fulfillments)
+drawOne(myBadge.back as static)      // names the member when the type has several Drawable members
+drawOne(myCircle)                    // error: write `as static` or `as dynamic`
+```
+
+A function's author can restrict a parameter to one dispatch by writing
+`static` or `dynamic` right after `&` or `*`. A function that must compile to a
+single body, because it is used as a callable value, stored in a `varying`
+slot, used to fulfill a contract's role, or exported, must declare each
+contract parameter `& dynamic` or `* dynamic`.
+Naming the member also chooses between overloads that accept different
+contracts. Complete rules, including costs, are defined by
+[Zax contracts](contracts.md#passing-a-contract-to-a-function).
+
 ## Positional and named inputs
 
 An ordinary positional input is an expression:

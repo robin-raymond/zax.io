@@ -569,7 +569,8 @@ operation's exact origin, retaining it requires
 `intent<redundant-outer-tracking>`; compiler-private proof does not.
 Inside a `safe<exact-origin>{...}` claim, plain `outer cast` trusts the
 programmer's provenance claim instead of proof. An outer cast of a `strong` or
-`weak` pointer keeps its role and control block.
+`weak` pointer keeps its role and control block. The operand is never a
+reference or pointer to a [contract](contracts.md#what-a-contract-can-never-be).
 Complete behavior belongs to
 [Zax composition](composition.md#outer-casting-to-an-immediate-container).
 
@@ -623,6 +624,26 @@ result := source as move as copy
 
 This is legal but normally pointless: nothing receives the intermediate
 `move`, so `as copy` replaces it and nothing is moved.
+
+## Contract dispatch forms
+
+These exact post-unary phrases are protected forms at ordinary phrase
+precedence. They pass a value whose type has a fulfill member of a contract to
+a place that expects that contract:
+
+| Form | Result role |
+| --- | --- |
+| `value as static` | A static reference or borrowing pointer to `value`'s fulfill member of the expected contract, for code the compiler builds for `value`'s concrete type |
+| `value as dynamic` | A dynamic reference or borrowing pointer to that fulfill member, which also holds the dispatcher for `value`'s type |
+| `value.member as static`, `value.member as dynamic` | The same, for the named fulfill member |
+
+Without a member name, the compiler looks for the one fulfill member of the
+expected contract that counts toward `satisfies`: visible everywhere the type
+is visible, not `private`, and not added by a partial. When the type has no
+such member or more than one, the shorthand is an error; if a suitable member
+is visible where the call is written, the programmer names it, as in
+`myBadge.back as static`. Complete behavior is defined by
+[Zax contracts](contracts.md#passing-a-contract-to-a-function).
 
 ## Replacement, optional, pointer, and function lifecycle forms
 

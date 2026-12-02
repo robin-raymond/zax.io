@@ -215,7 +215,18 @@ member or callable category:
   or `abstract relaxed`, including which qualifier axes relaxation leaves open;
   and
 - each direct, explicitly named fulfillment, including several independent
-  qualification-specialized fulfillments of one relaxed role.
+  qualification-specialized fulfillments of one relaxed role;
+- a fulfill member, versus a member of the same type declared without
+  `fulfill`; and
+- a [contract](../../language/contracts.md) member, its `static` or `dynamic`
+  dispatch, whether it was added by a partial, and whether it counts toward
+  `satisfies`.
+
+Contracts add their own questions: whether reflection can list the contracts a
+type satisfies, the roles of a contract, the dispatch of a contract reference,
+and whether reflection is the route to recovering the concrete type behind a
+dynamic contract reference. The last question is also preserved in
+[contract follow-ons](contract-follow-ons.md).
 
 Future work must decide the metadata identities, enumeration rules, visibility,
 source presentation, and links among these categories. In particular, several

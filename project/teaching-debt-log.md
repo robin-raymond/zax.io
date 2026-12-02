@@ -232,6 +232,31 @@ promotion. Revisit with the owner's teaching refresh.
 
 - **Provenance:** work item 042 cold reads, 2026-11-27 and 2026-11-28.
 
+### Older passages found by the work-item 043 reviews
+
+Unchanged text near the sections 043 rewrote. A sentence-level review flagged
+each one; none was rewritten, because it lies outside the promotion. Revisit
+with the owner's teaching refresh.
+
+- **`language/composition.md`, "Mental model":** "physical path" is used as a
+  term but never defined; "mechanically safe" member behavior and the table's
+  "mechanically eligible instance behavior" are discussion vocabulary; "context-
+  bounded" projection is unexplained; and "same ... identity" for a published
+  path can be confused with identity types. A reader cannot tell what `expose`
+  generates or what limits `preferred` from the opening alone.
+- **`language/composition.md`, "Visibility of published names":** "grant no
+  friendship" borrows C++ vocabulary, and "A `via` target must already be
+  accessible from the declaration's context" has no example; a reader cannot
+  tell whether `Car` may route to a member of its own private `engine`.
+- **`language/partials.md`, "Hooks":** the bullet on `final` or `varying`
+  fulfillment calls `varying` an "ordinary `varying` type side" of a role that
+  "writes no stance", using "stance" for `final` and `varying`, while
+  qualifiers uses "stance" for transfer stances; and "Fulfillments run in
+  partial definition order ... Do not rely on either order" reads as both a
+  guarantee and a warning.
+
+- **Provenance:** work item 043 sentence-level reviews, 2026-12-01.
+
 ### `language/pointers-and-arenas.md`
 
 #### Raw pointers

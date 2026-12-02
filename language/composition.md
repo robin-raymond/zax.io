@@ -4,10 +4,10 @@
 | --- | --- |
 | Status | Current conceptual design |
 | Audience | Human developers building types from stored components and choosing which component surfaces the container presents |
-| Applies To | Named containment; independent `own`, `preferred`, and `expose`; semantic-indirection boundaries; published data paths; singular and family composition routing and filtering; abstract roles and fulfillment; outer casting and exact-origin proof; costs, diagnostics, formatting, and source stability; not a formal grammar or specification |
+| Applies To | Named containment; independent `own`, `preferred`, and `expose`; semantic-indirection boundaries; published data paths; singular and family composition routing and filtering; abstract roles on types, taking them on with `fulfill`, and fulfillment; outer casting and exact-origin proof; costs, diagnostics, formatting, and source stability; not a formal grammar or specification |
 | Implementation State | Not established by this repository |
-| Owns | The complete programmer-facing composition model; data publication and collisions; expected-type projection; generated behavior exposure and unchanged results; `via`, `tracked via`, `via family`, and `existing`; exact and outer-family fences; composition-specific mapping eligibility; `abstract`, `abstract optional`, `abstract relaxed`, `abstract optional relaxed`, and `fulfill`; the two activations of abstract roles, through `own` and through hook points; the shared mechanical filter used by identity exposure; `outer`, `outer tracked`, `outer cast` and `tracked outer cast` (including role-preserving outer casts of managed pointers and their operand-shaped failure), composition-specific exact-origin proof, and the `safe<exact-origin>` claim |
-| Does Not Own | Ordinary declarations and member lookup ([declarations and bindings](declarations-and-bindings.md)); callable selection and compatible visible prototypes ([function invocation](function-invocation.md)); shared operator discovery and selection ([operators](operators.md)); [structural shape and compatibility](structural-shapes-and-compatibility.md); qualification meaning ([qualifiers](qualifiers.md)); general transfer semantics ([transfer stances](transfer-stances.md)); complete semantic-wrapper behavior ([optional values](optional-values.md), [variants](variants.md), and [unions](unions.md)); reference origin and lifetime ([lifetimes and references](lifetimes-and-references.md)); ordinary lifecycle behavior ([construction and destruction](construction-and-destruction.md)); identity admission and projection ([identity types](identity-types.md)); pointer ownership ([pointers and arenas](pointers-and-arenas.md)); or the reusable claim and unsafe model ([safety and analysis](safety-and-analysis.md)) |
+| Owns | The complete programmer-facing composition model; data publication and collisions; expected-type projection; generated behavior exposure and unchanged results; `via`, `tracked via`, `via family`, and `existing`; exact and outer-family fences; composition-specific mapping eligibility; `abstract`, `abstract optional`, `abstract relaxed`, `abstract optional relaxed`, and `fulfill` on types; fulfill members and hook points; partials and published names; the short and long fulfillment forms; roles whose type has roles; routed value fulfillment; the shared mechanical filter used by identity exposure; `outer`, `outer tracked`, `outer cast` and `tracked outer cast` (including role-preserving outer casts of managed pointers and their operand-shaped failure), composition-specific exact-origin proof, and the `safe<exact-origin>` claim |
+| Does Not Own | Contracts, their dispatch, and passing them to functions ([contracts](contracts.md)); ordinary declarations and member lookup ([declarations and bindings](declarations-and-bindings.md)); callable selection and compatible visible prototypes ([function invocation](function-invocation.md)); shared operator discovery and selection ([operators](operators.md)); [structural shape and compatibility](structural-shapes-and-compatibility.md); qualification meaning ([qualifiers](qualifiers.md)); general transfer semantics ([transfer stances](transfer-stances.md)); complete semantic-wrapper behavior ([optional values](optional-values.md), [variants](variants.md), and [unions](unions.md)); reference origin and lifetime ([lifetimes and references](lifetimes-and-references.md)); ordinary lifecycle behavior ([construction and destruction](construction-and-destruction.md)); identity admission and projection ([identity types](identity-types.md)); pointer ownership ([pointers and arenas](pointers-and-arenas.md)); or the reusable claim and unsafe model ([safety and analysis](safety-and-analysis.md)) |
 | Source / Provenance | Legacy composition intent, reconciled with current declaration, invocation, operator, transfer, lifetime, construction, identity, and safety design |
 | Supersedes | Legacy composition design formerly published at the repository root |
 
@@ -90,9 +90,15 @@ Any subset may be combined:
 | `member expose : Type` | Mechanically eligible instance behavior |
 | `member own preferred expose : Type` | All three |
 
-When words are combined, their canonical relative order is
-`own preferred expose`. Placement of this modifier group among unrelated
-declaration words awaits the general grammar and formatting sweep.
+When words are combined, they appear in the order `own preferred expose`.
+Where this group sits among other declaration words is defined by
+[canonical ordering](qualifiers.md#canonical-ordering).
+
+A fourth choice is separate from all three. A member's type can list
+declarations, called roles, for a containing type to supply. When you declare
+the member with `fulfill`, the compiler requires the container to supply those
+roles; see
+[abstract roles and explicit fulfillment](#abstract-roles-and-explicit-fulfillment).
 
 Examples below reuse short type names such as `Engine` and `Car` independently.
 Each block supplies the declarations relevant to that example rather than
@@ -100,7 +106,8 @@ extending every earlier block.
 
 These conveniences remain composition:
 
-- physical member paths always survive;
+- the full path through the member, such as `car.engine.rpm`, always remains,
+  subject to the member's visibility;
 - published data creates no storage;
 - generated behavior is statically selected forwarding, not virtual dispatch;
 - expected-type projection is one-way and context-bounded;
@@ -222,21 +229,37 @@ member. It therefore selects that name over any automatically published short
 path. Two direct routes, or a route and another direct declaration, cannot claim
 the same outer name; that is a declaration error.
 
-### Visibility follows the complete physical path
+### Visibility of published names
 
-A private member of the contained type never enters the `own`-published set. A
-published route also cannot be more visible than any physical segment it
-abbreviates. A public inner member behind a private carrier therefore does not
-acquire a public short path.
+`own` never publishes a `private` member of the contained type. Outside the
+container, every other published name is as visible as the inner member is in
+its own type: `rpm` is public in `Engine`, so `car.rpm` is public on `Car`.
+Declaring `engine` as `own private` hides the path `car.engine.rpm` from
+outside `Car`, but not the published `car.rpm`:
+
+```zax
+Engine :: type {
+  rpm : Integer
+  calibration private : Integer
+}
+
+Car :: type {
+  engine own private : Engine
+}
+
+checkCar final : ()(car : Car readonly loan &) = {
+  use(car.rpm)               // published, with rpm's own visibility
+  use(car.engine.rpm)        // error: the path through engine is private
+  use(car.calibration)       // error: a private member of Engine is never published
+}
+```
+
+With `own private`, a type's author can present `Engine`'s members directly on
+`Car` while hiding that `Car` stores an `Engine`. To hide both the published
+names and the path, declare the member `private` without `own`.
 
 `own`, `expose`, and `via` grant no friendship and no private access. A `via`
 target must already be accessible from the declaration's context.
-
-A private carrier may nevertheless use `own` to activate its
-[abstract roles](#abstract-roles-and-explicit-fulfillment). That does not
-publish the carrier or its fields: the immediate container may inspect its own
-private path, and only the container's explicitly written `fulfill`
-declarations acquire whatever visibility they declare.
 
 ### Nested composition
 
@@ -1058,246 +1081,435 @@ requires `intent<redundant-outer-tracking>`.
 
 ## Abstract roles and explicit fulfillment
 
-A component type used by an `own` member may describe declarations that its
-immediate container must supply, or optional roles whose signatures the
-container may choose to verify.
-
-Inside an abstract required type or prototype, `outer` means the immediate
-containing type whose `own` activates the requirement. It is a bounded
-contextual type spelling, not a generic parameter and not runtime outer access.
+A type can list declarations for a containing type to supply. Each item in
+that list is an **abstract role**. A containing type supplies the roles only
+when you declare the member with `fulfill`, which makes that member a
+**fulfill member**; you then write a declaration in the container that
+fulfills each required role:
 
 ```zax
-WindowContract :: type {
-  start abstract : ()()
-  label abstract : String
-  handle abstract : (result self : outer &)()
+WindowParts :: type {
+  frame : Rect
+  onClose abstract : ()()
+  title abstract : String
 }
 
-Window :: type {
-  contract own : WindowContract
+Dialog :: type {
+  window fulfill : WindowParts           // Dialog must now supply onClose and title
 
-  begin fulfill contract.start final : ()() = {
+  onClose final fulfill window : ()() = { // short form: this declaration has the role's name
   }
 
-  caption fulfill contract.label : String
+  heading fulfill window.title : String  // long form: heading fulfills window.title
+}
+```
 
-  onEvent fulfill contract.handle final : (
-    result self : Window &
-  )() = {
+`window fulfill : WindowParts` stores a `WindowParts` in `Dialog`, like any
+member, and requires `Dialog` to fulfill `WindowParts`'s roles.
+
+Roles on a type are a compile-time checklist. Several containers can share
+one type such as `WindowParts`, and every container that declares a fulfill
+member of `WindowParts` must fulfill the same required roles, with matching
+types. The
+checklist costs nothing at run time.
+
+### A type never uses its own roles
+
+`WindowParts`'s own functions never call `onClose` or read `title`. The roles
+only describe what a fulfilling container must supply. So you can still use
+`WindowParts` on its own, or store it in a member declared without `fulfill`:
+
+```zax
+Preview :: type {
+  window : WindowParts                     // not a fulfill member: Preview supplies no roles
+
+  onClose final fulfill window : ()() = {  // error: window is not a fulfill member
+  }
+}
+
+showPreview final : ()() = {
+  parts : WindowParts                      // a local is never a fulfill member
+}
+```
+
+Only a member can be a fulfill member: a member of a type, of a contract, or
+one that a partial adds. A local, a parameter, or a result cannot be one,
+because no containing declaration exists to fulfill the roles.
+
+When a type's own functions need to call the roles the type declares, declare
+it with `contract` instead of `type`. On a contract fulfill member you also
+write `static` or `dynamic`, as in `naming static fulfill : Labelled`. With
+`static`, the compiler builds a copy of the contract's functions for each
+container type; with `dynamic`, it builds one shared copy that finds the
+container's fulfillments through a table. Two kinds of contract fulfill member
+use an outer contract's dispatch instead and write neither word: a contract
+member inside another contract, and a member that fulfills a contract's role
+whose type is itself a contract. See [Zax contracts](contracts.md).
+
+`fulfill` is independent of `own`, `preferred`, and `expose`. In
+`window own fulfill : WindowParts`, `own` publishes `frame` and `fulfill`
+makes `Dialog` supply the roles. Either word works without the other.
+
+### What a role creates
+
+A role on a type exists only for compile-time checking. When a container
+declares a fulfill member of the type, the type's roles create:
+
+- no storage;
+- no implementation;
+- no function the type can call;
+- no vtable or ABI entry;
+- no hidden reference to the container; and
+- no way for the type's functions to call the container.
+
+Two other features do let code call roles. A
+[hook point](#hook-points-for-partials) lets a type call roles that the type's
+partials fulfill. A [contract](contracts.md) lets the contract's functions call
+the contract's roles, through static or dynamic dispatch.
+
+Inside a role on a type, `outer` stands for the type of the container that
+fulfills the role. The compiler replaces `outer` with that container's type;
+`outer` adds no generic parameter and stores no reference:
+
+```zax
+WindowParts :: type {
+  handle abstract : (result self : outer &)()      // outer means the fulfilling container's type
+}
+
+Dialog :: type {
+  window fulfill : WindowParts
+
+  handle final fulfill window : (result self : Dialog &)() = {   // outer became Dialog
     return _
   }
 }
 ```
 
-An `abstract` declaration is compile-time role metadata. When an `own` member
-activates it, as here, it creates:
+A contract's roles cannot use `outer`, because one compiled copy of a
+contract's functions may serve containers of different types.
 
-- no storage;
-- no implementation;
-- no callable hook;
-- no vtable or ABI entry;
-- no hidden reference to the container; and
-- no ability for inner code to call outward.
+### Writing a fulfillment
 
-A type can also use a contract of roles as a hook point that its partials
-fulfill; see [hook points](#hook-points-for-partials). Everything else in this
-section describes activation through `own`.
+Each fulfilling declaration writes `fulfill` followed by what it fulfills. The
+examples use `Dialog`'s fulfill member `window` from above, whose type
+`WindowParts` has the roles `onClose` and `title`:
 
-The immediate `own` activates the role. Unless the role is explicitly optional,
-the immediate container must write a compatible declaration that names the role
-with `fulfill`. A name published from another member declared `own` does not
-satisfy anything accidentally.
-After fulfillment, the requirement does not propagate through another outer
-composition boundary.
-
-Declaration category, placement, and qualification rules are integrated with
-[declarations and bindings](declarations-and-bindings.md#composition-facing-member-declarations).
-
-The role's qualified abstract path is its identity. The fulfilling declaration
-may have another name, as `caption` does above. One declaration may fulfill
-several compatible roles by naming all of them:
+- **Short form:** `onClose final fulfill window` names only the member. It
+  fulfills the role that has the declaration's own name, `window.onClose`.
+- **Long form:** `heading fulfill window.title` names the role's full path.
+- **A list** fulfills several roles with matching types in one declaration:
 
 ```zax
-start fulfill primaryContract.start, backupContract.start final : ()() = {
+StartParts :: type {
+  start abstract : ()()
+}
+
+Service :: type {
+  primary fulfill : StartParts
+  backup fulfill : StartParts
+
+  start final fulfill primary, backup : ()() = {   // fulfills primary.start and backup.start
+  }
 }
 ```
 
-Every named path must be an active compatible role. Naming no real role is an
-error. Identical requirements do not merge silently; both paths must appear in
-the `fulfill` list. Incompatible requirements cannot share one declaration.
+A role is identified by its path through the fulfill member, so
+`primary.start` and `backup.start` are separate roles even though both come
+from `StartParts`. To fulfill both with one declaration, list both paths;
+otherwise write a separate declaration for each. Two roles whose types differ
+cannot share one declaration. A path that does not name a role of a fulfill
+member is an error:
+
+```zax
+Service :: type {
+  primary fulfill : StartParts
+
+  stop final fulfill primary : ()() = {   // error: StartParts has no role named stop
+  }
+}
+```
+
+A declaration that has the same name as a role fulfills that role only when
+you write `fulfill` on it. Suppose `Dialog` also has an ordinary
+`status : String` member, and a library later adds a `status` role to
+`WindowParts`. The `status` member does not quietly become the role's
+fulfillment; the compiler reports `window.status` as unfulfilled until you add
+`fulfill window` to `status` or write another fulfillment.
+
+The path after `fulfill` ends either at a fulfill member, as `window` does,
+which selects the short form, or at a role, as `window.title` does, which
+selects the long form. A type cannot give a member and a role the same name,
+so the compiler can always tell which form you wrote by looking up the last
+name in the path.
+
+`fulfill` comes after every other declaration word. If `:` follows `fulfill`
+directly, the member is a fulfill member. If paths follow `fulfill`, the
+declaration fulfills those roles, and then ends with `:` and a type, or with
+`via` and a target for a
+[routed value fulfillment](#compatibility-and-routed-value-fulfillment):
+
+```zax
+Dialog :: type {
+  window private fulfill : WindowParts             // a fulfill member
+
+  onClose private final fulfill window : ()() = {  // fulfills window.onClose
+  }
+
+  heading fulfill window.title : String            // fulfills window.title
+}
+```
+
+Because `fulfill` comes after the other words, a name right after `fulfill`,
+even one spelled like `final`, is always the start of a path, never a
+qualifier. The complete order of declaration words is defined by
+[canonical ordering](qualifiers.md#canonical-ordering).
+
+A fulfill member may be private, as `window` is above. The container can still
+see and fulfill the roles of `window`'s type, and you choose the visibility of
+each fulfilling declaration separately:
+
+```zax
+ServiceParts :: type {
+  start abstract : ()()
+}
+
+Service :: type {
+  parts private fulfill : ServiceParts
+
+  start final fulfill parts : ()() = {    // public, although parts is private
+  }
+}
+```
+
+A role is a requirement, not a stored declaration, so you cannot write
+`final` or `varying` before its colon. A role cannot be `private` either,
+because every container that fulfills it must be able to see it. Before the
+colon, a role carries only `abstract`, plus `optional` and `relaxed` (both
+described below), and `fulfill` when a contract uses the role to [pass an inner contract's role to its container](contracts.md#contracts-inside-contracts).
+Qualifiers written after the colon are part of the requirement, and a
+fulfillment must match them (see
+[type-side truth versus declaration-side permission](qualifiers.md#type-side-truth-versus-declaration-side-permission)):
+
+```zax
+Parts :: type {
+  title abstract final : String      // error: final before the colon is not allowed on a role
+  hidden private abstract : String   // error: a role cannot be private
+  label abstract : String final      // fine: the fulfillment must be a final String
+}
+```
 
 ### Optional roles verify without requiring
 
-An optional abstract role offers a named conformance target without requiring
-every activating container to implement it:
+An optional role may be left unfulfilled. If a container does fulfill it, the
+compiler checks that fulfillment like any other:
 
 ```zax
-TelemetryContract :: type {
+TelemetryParts :: type {
   report abstract optional : ()(event : Event readonly loan &)
 }
 
 SilentService :: type {
-  contract own private : TelemetryContract
-  // No report implementation is required.
+  telemetry private fulfill : TelemetryParts
+  // No report fulfillment is required.
 }
 
 ObservedService :: type {
-  contract own private : TelemetryContract
+  telemetry private fulfill : TelemetryParts
 
-  report fulfill contract.report final : (
-    event : Event readonly loan &
-  )() = {
+  report final fulfill telemetry : ()(event : Event readonly loan &) = {
   }
 }
 ```
 
-`abstract optional` supplies no default body, storage, callable hook, dispatch,
-or runtime presence query. It changes only whether zero fulfillments are valid.
-If a declaration names the role with `fulfill`, all ordinary path, category,
-type, qualification, access, and provenance checks still apply. A compatible
-declaration that does not name the role is not silently treated as its
-fulfillment.
-
-The stored carrier may be private even though its roles must be visible to the
-immediate container:
-
-```zax
-Service :: type {
-  contract own private : ServiceContract
-
-  start fulfill contract.start final : ()() = {
-  }
-}
-```
-
-`Service` can name its own private physical path while checking fulfillment.
-The carrier and any data it holds remain private; `own` does not launder them
-into a public data surface. The direct `start` declaration independently chooses
-its visibility, just as a written public declaration may use other private
-implementation details.
-
-Abstract metadata has no declaration place. Declaration-side words therefore
-do not apply, and `private` is invalid because the immediate container must be
-able to inspect the role:
-
-```zax
-Contract :: type {
-  start abstract final : String // error: declaration-side `final`
-  label abstract : String final // valid type qualification
-}
-```
-
-Qualifications belonging to the complete required type or prototype remain
-meaningful.
+On a type, `optional` changes only how many fulfillments are allowed: none or
+one for `abstract optional`, or any number for `abstract optional relaxed`. It adds no default body, storage, or way for the type to ask
+whether the role was fulfilled. A fulfillment that is written is checked like
+any other: its path, whether it is a value or a function, its type and
+qualifiers, and any `self` result requirement. A contract can
+test its optional roles; see
+[optional and relaxed roles](contracts.md#optional-and-relaxed-roles).
 
 ### `final` fulfillment of a callable role
 
-A role has no declaration side, so its type-side stance follows the ordinary
-default: `start abstract : ()()` asks for a `varying` callable. A `final`
-declaration may still fulfill it, for the same reason `foo final : Foo varying`
-is legal: declaration-side `final` restricts only that declaration's own
-replacement authority, which is compatible with a `varying` place. That is why
-the examples above fulfill `start abstract : ()()` with a fixed `final`
-implementation. A `varying` fulfillment is equally valid and provides a
-replaceable slot.
+A callable role on a type accepts either a fixed `final` function or a
+replaceable `varying` function slot. `start final fulfill parts` in `Service`
+above is a fixed function; a `varying` fulfillment instead creates a
+replaceable function slot in each instance. A role on a type cannot require
+one or the other. A [contract](contracts.md#fulfilling-a-contract) is
+different: its callable roles must be fulfilled by `final` functions, because
+the contract's own functions call them.
 
-A role that writes `final` on its type side requires a final place:
+Words written after a role's parameter list qualify the receiver `_`, as they
+do on any function, so they do not say whether the fulfillment is fixed. A role
+that writes `final` there requires a fulfillment whose receiver is a final
+place:
 
 ```zax
-StartContract :: type {
-  start abstract : ()() final
+StartParts :: type {
+  start abstract : ()() readonly final        // the receiver must be readonly and final
 }
 
 MyStarter :: type {
-  contract own : StartContract
+  parts fulfill : StartParts
 
-  begin fulfill contract.start final : ()() = {
+  begin final fulfill parts.start : ()() readonly final = {   // fine: a fixed function with that receiver
   }
 }
 ```
 
-Fulfilling `contract.start` with `begin fulfill contract.start varying : ()()`
-would be an error for the same reason `foo varying : Foo final` is: a
-declaration cannot claim more replacement authority than its place provides.
+For a value role, `final` after the type is about the place itself:
+`label abstract : String final` must be fulfilled by a `final` `String`.
 
 ### Leaving defaulted qualifier axes open
 
-Omitting a qualifier normally chooses the language default for that axis. An
-ordinary abstract role follows that rule and therefore asks for one exact
-defaulted shape. `abstract relaxed` is the explicit exception: it leaves only
-the otherwise defaulted role-matching axes open.
+Omitting a qualifier normally selects its default; see
+[defaults and resolution](qualifiers.md#defaults-and-resolution). An ordinary
+role uses those defaults, so it requires one exact set of qualifiers.
+`abstract relaxed` instead leaves the omitted qualifiers open, so a container
+can supply one or more fulfillments that differ only in those qualifiers:
 
 ```zax
-ObserverContract :: type {
+ObserverParts :: type {
   observeExact abstract : ()()
   observe abstract relaxed : ()()
 }
 
 Observer :: type {
-  contract own private : ObserverContract
+  parts private fulfill : ObserverParts
 
-  observeExact fulfill contract.observeExact final : ()() = {
+  observeExact final fulfill parts : ()() = {                             // uses the default receiver qualifiers
   }
 
-  observeReadonly fulfill contract.observe final : ()() readonly = {
+  observeReadonly final fulfill parts.observe : ()() readonly = {          // one version of observe
   }
 
-  observeWritable fulfill contract.observe final : ()() mutable writable = {
+  observeWritable final fulfill parts.observe : ()() mutable writable = {  // another version of observe
   }
 }
 ```
 
-The exact role has one fulfillment with the ordinary defaulted receiver shape.
-The relaxed role has two distinct qualification-specialized fulfillments. Each
-declaration explicitly names and independently satisfies `contract.observe`;
-the declarations do not become a dispatch table, merge into one implementation,
-or make fulfillment implicit.
+`parts.observeExact` has one fulfillment, with the default receiver
+qualifiers. `parts.observe` has two, one `readonly` and one
+`mutable writable`. Each declaration names `parts.observe` and stands on its
+own; the two do not merge into one function.
 
-For a value role, relaxation applies only to the outer required value layer. For
-a callable role, it applies only to omitted receiver qualifier axes. Any
-explicitly written qualifier remains mandatory. Relaxation does not recurse
-into parameter or result types and does not loosen:
+Relaxation covers only omitted qualifiers in one place. For a function role,
+that place is the receiver, the qualifiers written after the parameter list.
+For a value role, such as `label abstract relaxed : String`, it is the
+qualifiers on the value itself, not on anything a pointer or reference inside
+it refers to. A qualifier written on the role is still required. Relaxation
+never changes parameter or result types, and never loosens:
 
 - the base type;
-- arity or labels;
-- indirection;
+- the number or names of parameters;
+- pointer or reference levels;
 - transfer stance; or
-- result provenance.
+- a `self` result requirement.
 
-Duplicate normalized fulfillment signatures remain errors. An ordinary exact
-role cannot acquire several implementations merely because qualification could
-distinguish them.
+Two fulfillments of a relaxed role that end up with the same qualifiers, once
+aliases are expanded and defaults are filled in, are an error; for example,
+`()()` and `()() mutable writable` are the same. A role without `relaxed`
+accepts at most one fulfillment, even when two fulfillments would differ in
+qualifiers.
 
 Optionality and relaxation are independent:
 
-| Role form | Valid fulfillment count |
+| Role form | Allowed number of fulfillments |
 | --- | --- |
 | `abstract` | Exactly one |
-| `abstract relaxed` | One or more distinct qualification-specialized fulfillments |
+| `abstract relaxed` | One or more, each with different qualifiers |
 | `abstract optional` | Zero or one |
-| `abstract optional relaxed` | Zero or more distinct qualification-specialized fulfillments |
+| `abstract optional relaxed` | Zero or more, each with different qualifiers |
 
-The canonical order is `abstract optional relaxed`. `optional` does not produce
-an optional value and does not relax any part of the role signature.
+Write these words in the order `abstract optional relaxed`; the compiler
+rejects any other order. `optional` does not make the role's value optional,
+and does not relax any qualifier.
+
+### Roles whose type has roles
+
+A value role's type can have roles of its own. When a container fulfills the
+value role with its own member, the container must also fulfill the required
+roles of the value's type. (Routing the value role with `via` to a member that
+already fulfills those roles is covered in
+[compatibility and routed value fulfillment](#compatibility-and-routed-value-fulfillment).)
+
+```zax
+FrameParts :: type {
+  bounds : Rect
+  onResize abstract : ()()
+}
+
+WindowParts :: type {
+  frame abstract : FrameParts
+  onClose abstract : ()()
+}
+
+Dialog :: type {
+  window fulfill : WindowParts
+
+  frame fulfill window : FrameParts               // fulfills window.frame, and frame is a fulfill member of FrameParts
+  onResize final fulfill frame : ()() = {         // fulfills frame.onResize
+  }
+  onClose final fulfill window : ()() = {
+  }
+}
+```
+
+`frame` is a member of `Dialog`, so the path to `FrameParts`'s role goes
+through `frame`: write `frame` (the short form, as above) or `frame.onResize`,
+not `window.frame.onResize`.
+
+When a value role's type is a contract rather than a type, the member that
+fulfills that role also needs a dispatch. When the role belongs to a type, as
+`frame` belongs to `WindowParts`, write `static` or `dynamic` on the fulfilling
+member, as in `frame static fulfill window : FrameContract`. When the role
+belongs to a contract, the fulfilling member uses the dispatch chosen for that
+contract and writes neither word; see
+[a contract role whose type is a contract](contracts.md#a-contract-role-whose-type-is-a-contract).
+
+A container cannot fulfill such a value role while ignoring the value type's
+roles. So when a role's author only needs data, the role should ask for a type
+that has no roles. In this example, `GalleryParts` asks for a `Thumbnail` but
+only needs its pixels, so every container must fulfill `onClick` anyway:
+
+```zax
+Thumbnail :: type {
+  pixels : Image
+  onClick abstract : ()()
+}
+
+GalleryParts :: type {
+  cover abstract : Thumbnail        // asking for an Image instead would avoid onClick
+}
+
+Gallery :: type {
+  gallery fulfill : GalleryParts
+
+  cover fulfill gallery : Thumbnail
+  onClick final fulfill cover : ()() = {   // required, even though Gallery never needs it
+  }
+}
+```
 
 ### Compatibility and routed value fulfillment
 
-Fulfillment uses ordinary safe same-place or compatible-prototype rules.
-Transparent aliases may normalize and a same-place view may safely narrow
-authority. Fulfillment cannot manufacture compatibility through:
+A fulfilling declaration must match the role's type or function signature,
+under the ordinary rules for compatible prototypes in
+[function invocation](function-invocation.md). Aliases are expanded before
+matching. The compiler never makes a mismatch fit by:
 
-- construction;
-- conversion;
-- preferred projection;
-- capability strengthening;
-- a `tracked outer cast`; or
-- a computed temporary.
+- calling a constructor or a conversion;
+- projecting through a `preferred` member;
+- widening access or mutability, such as turning `readonly` into `writable`;
+- performing an outer cast (see [outer casting](#outer-casting-to-an-immediate-container)); or
+- creating a temporary value.
 
-A direct data `via` declaration may fulfill a value role with resident storage
-provided by another contained implementation:
+A value role can also be fulfilled without adding storage, by routing it with
+[`via`](#selecting-and-renaming-data-with-via) to a member stored inside
+another member of the container:
 
 ```zax
-PipelineContract :: type {
+PipelineParts :: type {
   buffer abstract : Buffer
   flush abstract : ()()
 }
@@ -1310,86 +1522,174 @@ BufferedPipeline :: type {
 }
 
 Pipeline :: type {
-  contract own : PipelineContract
+  parts fulfill : PipelineParts
   implementation : BufferedPipeline
 
-  buffer fulfill contract.buffer via implementation.buffer
-  flush fulfill contract.flush final : ()() = via implementation.flush
+  buffer fulfill parts via implementation.buffer                 // uses implementation.buffer; no new storage
+  flush final fulfill parts : ()() = via implementation.flush    // forwards to implementation.flush
 }
 ```
 
-The value route must:
+A routed value fulfillment must:
 
-- be declared directly in the fulfilling container;
-- name the abstract role explicitly;
-- resolve statically and uniquely to one accessible resident stored place;
-- preserve type truth, qualification, lifetime, and access;
-- perform no construction, copy, conversion, preferred projection, checked outer
-  cast, or temporary creation; and
-- contain no route cycle.
+- be declared directly in the container;
+- name the role with `fulfill`;
+- lead at compile time to one accessible stored member, without passing
+  through a pointer, reference, optional, or variant;
+- keep the target's exact type, qualifiers, and lifetime, without widening
+  access or reaching a `private` member of another type;
+- need no construction, copy, conversion, `preferred` projection, outer cast,
+  or temporary value; and
+- not route back to itself through other routes.
 
-The physical target may be nested. An automatically published short name is
-never sufficient by itself.
+The target may be nested, as in `implementation.inner.buffer`. A short name
+that `own` publishes never fulfills a role by itself: even if `Pipeline`
+declared `implementation own : BufferedPipeline`, you would still write
+`buffer fulfill parts via implementation.buffer`.
+
+The next example keeps `PipelineParts` and `BufferedPipeline` from above, and
+gives `Buffer` a role of its own. Who fulfills that role depends on how
+`BufferedPipeline` declares `buffer`:
+
+```zax
+Buffer :: type {
+  bytes : Byte[256]
+  onFull abstract : ()()
+}
+
+Pipeline :: type {
+  parts fulfill : PipelineParts
+  implementation : BufferedPipeline      // BufferedPipeline declares buffer : Buffer, not a fulfill member
+
+  buffer fulfill parts via implementation.buffer
+  onFull final fulfill buffer : ()() = {  // so Pipeline fulfills onFull, through the route name buffer
+  }
+  flush final fulfill parts : ()() = via implementation.flush
+}
+```
+
+- When the stored member is not a fulfill member, as `BufferedPipeline`'s
+  `buffer` is not, the routing container fulfills `Buffer`'s roles through the
+  route's name. How deeply the stored member is nested does not matter,
+  because `Buffer`'s own functions never call its roles.
+- When the stored member is already a fulfill member, for example if
+  `BufferedPipeline` declared `buffer fulfill : Buffer` and fulfilled `onFull`
+  itself, the routing container uses those fulfillments. Fulfilling
+  `buffer.onFull` again in `Pipeline` is an error, because one stored value
+  never has two fulfillments of the same role.
+
+A contract member is always a fulfill member, so routing to a stored contract
+member uses the fulfillments of the container that stores it. When the route
+fulfills a contract's role, the stored member's dispatch must also match; see
+[a contract role whose type is a contract](contracts.md#a-contract-role-whose-type-is-a-contract).
 
 ### Hook points for partials
 
-A type cannot call functions that its [partials](partials.md) add, because its
-body never sees them. When a type needs its partials to take part in its own
-operations, it declares a **hook point**: a member whose contract roles any
-number of partials may fulfill, and which the type calls.
+A [partial](partials.md) adds declarations to an existing type from outside
+the type's definition. A type's own body sees a partial only when the body
+explicitly grants it, so the type cannot call functions that other modules'
+partials, or ungranted ones, add. When a type needs partials to take
+part in one of its operations, such as assignment, it declares a **hook
+point**: a member declared with `partial` whose type has roles. Any number of
+partials can fulfill those roles, and the type's own functions call them
+through the hook point:
 
 ```zax
-MyCatalog :: forward type
+MyCatalog :: forward type                  // lets MyCatalogHooks name MyCatalog before its definition
 
 MyCatalogHooks :: type {
   assign abstract : ()(rhs : MyCatalog readonly loan &) writable
 }
 
-MyCatalog :: type seal open storage {
+MyCatalog :: type seal open storage {      // seal open storage lets partials add stored members
   hooks partial : MyCatalogHooks
 
   operator binary '=' final : (
-    result self : MyCatalog &
+    result self # : MyCatalog &            // # lets a caller ignore the result
   )(
-    rhs : MyCatalog readonly loan &
+    rhs : MyCatalog readonly copy &
   ) writable = {
-    _.hooks.assign(rhs)   // calls every partial's fulfillment of assign
+    _.hooks.assign(rhs)                    // runs every partial's fulfillment of assign
     return _
+  }
+}
+
+MyTagging :: partial MyCatalog {
+  tag : String = "none"
+
+  assign final fulfill hooks : ()(rhs : MyCatalog readonly loan &) writable = {   // short form
+    _.tag = rhs.tag
   }
 }
 ```
 
-The roles are still abstract: the type does not know how many partials fulfill
-them. If no partial fulfills a role, the compiler removes the call. The two
-activations differ as follows:
+With a fulfill member in a type, the container fulfills the roles and nothing
+calls them. With a hook point, partials fulfill the roles and the type calls
+them. The type does not know how many partials fulfill a role; if none does,
+the compiler removes the call:
 
-| Activation | Fulfilled by | Fulfillments | Called by |
+| Roles of | Fulfilled by | Number of fulfillments | Called by |
 | --- | --- | --- | --- |
-| `own` member | The immediate container | As the role form allows, for example exactly one for plain `abstract` | Nobody: the role is conformance metadata |
-| Hook point | Partials that name the hook point's roles | Each participating partial fulfills every required role and at most once each optional role | The type, which fans out to every fulfillment |
+| A fulfill member whose type is a type | The container | As the role form allows, for example exactly one for plain `abstract` | Nobody: the roles are a checklist for the container |
+| A hook point | Any partial that fulfills at least one of the hook point's roles | Zero or more partials; each partial that fulfills any of the roles must fulfill every required role, and each optional role at most once | The type's functions; each call runs every fulfillment |
 
-`hooks partial : MyCatalogHooks` declares the hook point. A partial takes part
-by naming its roles with `fulfill`, for example `fulfill hooks.assign`, just as
-an `own`-activated fulfillment names its role's path. Because the path
-identifies the role, a type may declare several hook points with the same
-contract, and each is fulfilled separately.
+A contract fulfill member is different from both: the container fulfills the
+roles, and the contract's own functions call them; see
+[Zax contracts](contracts.md).
 
-A hook call returns nothing. Calling a role that has a result through a hook
-point is an error, because several answers cannot be combined; for the same
-reason, a hook-point contract cannot contain value roles. Complete hook behavior, including order,
-private state, and the intent error for a hook role the type never calls, is
-defined by [Zax partials](partials.md#hooks).
+A partial fulfills a hook point's roles with the same short and long forms as
+any other fulfillment, as `assign final fulfill hooks` does above. Because the
+path identifies the role, a type may declare several hook points of the same
+type, and partials fulfill each one separately.
 
-### Partials keep their own scope
+A hook point's type must be declared with `type`, not `contract`. A contract's
+functions call its roles expecting one container to answer each call, but
+zero or many partials may fulfill each role of a hook point. A hook call
+returns nothing, so calling a role that has a result through a hook point is
+an error: several answers cannot be combined. For the same reason, a hook
+point's type cannot have value roles. It may still declare ordinary stored
+members, which are stored once in the type, not once per partial. Call order,
+passing private state through parameters, and the `intent<...>`
+acknowledgement needed when a type never calls a hook role are defined by
+[Zax partials](partials.md#hooks).
 
-A partial's declarations do not join the type's own composition surface.
-Within the type, a directly declared name still takes precedence over a name
-published through `own`, and a family fence still applies to the type's
-generated, exposed, adopted, and direct declarations. Neither rule reaches a
-partial. If a type publishes `label` from an `own` member and a granted partial
-declares its own `label`, uses of that name outside the type are ambiguous. A fence does not prevent a
-partial from adding a name. A type that must accept no added functions writes
-`seal close callable`. See
+## Partials and published names
+
+A partial's declarations stay outside the type's own composition rules. Inside
+the type, a directly declared member wins over a name published through `own`,
+and a [`= forbidden family` fence](#fencing-generated-behavior) blocks the
+type's generated, exposed, adopted, and direct declarations of a name. Neither
+rule applies to declarations that a partial adds:
+
+- A partial's declarations are visible only in scopes that grant the partial
+  with `expose partial`. If a type publishes `label` through an `own` member
+  and a granted partial also declares `label`, using `label` outside both the
+  type and the partial is an ambiguity error.
+- A `= forbidden family` fence does not stop a partial from adding a function
+  with that name. To stop partials from adding functions at all, the type's
+  author writes `seal close callable` on the type; see
+  [what a type allows others to add](partials.md#what-a-type-allows-others-to-add).
+
+```zax
+LabelData :: type {
+  label : String
+}
+
+Item :: type seal open storage {   // seal open storage lets partials add stored members
+  data own : LabelData           // publishes label on Item
+}
+
+ExtraLabel :: partial Item {
+  label : String
+}
+
+show final : ()(item : Item readonly loan &) = {
+  Module.ExtraLabel :: expose partial   // grants ExtraLabel in this block
+  use(item.label)                // error: ambiguous between Item's published label and ExtraLabel's label
+}
+```
+
+Lookup inside the type, inside the partial, and outside both is defined by
 [names inside and outside](partials.md#names-inside-the-type-inside-the-partial-and-outside).
 
 ## Identity exposure
@@ -1465,6 +1765,10 @@ being claimed or tested. A target is never:
 - a published short path;
 - a data `via` route; or
 - a generated behavior surface.
+
+The operand is never a contract reference or pointer. Casting outward from a
+contract would recover the concrete type of its container, which
+[Zax contracts](contracts.md) does not allow.
 
 The operations are protected language forms, not overloadable operators.
 Their exact recognition and precedence are recorded by the
@@ -1752,10 +2056,17 @@ Required composition diagnostics include:
   has no unique mechanical outer mapping;
 - a direct declaration conflicting with an outer `= forbidden family` fence;
 - an exact or family fence without one exact anchor;
-- a `fulfill` target that is absent, inactive, incompatible, or already
-  fulfilled inconsistently;
-- an activated required abstract role left unfulfilled by its immediate
-  container;
+- a `fulfill` path that does not name a role of a fulfill member, including a
+  role of a member declared without `fulfill`, or that names a role whose type
+  does not match the declaration or that is already fulfilled;
+- a short-form `fulfill` whose member has no role with the declaration's name;
+- a required role of a fulfill member, or of a fulfilled value role's type,
+  that the container leaves unfulfilled;
+- a role of a routed stored member that is already a fulfill member,
+  fulfilled again by the routing container;
+- `static` or `dynamic` on a fulfill member whose type is not a contract;
+- a role with `final`, `varying`, or `private` before the colon;
+- a hook point whose type is a contract;
 - several fulfillments of an exact role, including an optional exact role, or
   duplicate normalized fulfillments of a relaxed role;
 - a hook-point call to a role that has a result;
@@ -1788,7 +2099,10 @@ Canonical formatting:
 - orders the local modifier group as `own preferred expose`;
 - preserves explicit physical paths rather than replacing them with published
   short paths;
-- preserves every role path in a `fulfill` list;
+- preserves every role path in a `fulfill` list, and the choice between the
+  short and long forms;
+- writes `fulfill` as the last word before the declaration colon (the
+  compiler rejects any other position);
 - presents callable `via` targets as ordinary member paths and operator targets
   with their structured operator names;
 - writes checked outer-result routing as `tracked via`;
@@ -1798,9 +2112,9 @@ Canonical formatting:
   `outer cast` and `tracked outer cast`;
 - writes optional relaxed roles as `abstract optional relaxed`.
 
-The wider declaration grammar and formatter own placement of the complete
-composition-modifier group relative to unrelated declaration and qualifier
-words.
+The position of these words among all other declaration words is defined by
+[canonical ordering](qualifiers.md#canonical-ordering). The compiler rejects
+words out of order; a formatter may fix them.
 
 ## Source stability
 
@@ -1812,7 +2126,9 @@ The following changes are source- or behavior-visible:
 - adding or changing contained behavior may change an exposed surface;
 - adding a preferred route may introduce a new use-site ambiguity;
 - changing qualification may alter preferred-route viability;
-- adding a required abstract role may break immediate containers;
+- adding a required role to a type breaks every container with a fulfill
+  member of that type until the container fulfills the role; members declared
+  without `fulfill` are unaffected;
 - changing a role may invalidate an existing fulfillment;
 - adding a qualification-specialized fulfillment may conflict with an existing
   relaxed-role fulfillment;
@@ -1840,12 +2156,14 @@ guarantee.
 General structural equivalence, layout compatibility, postures, anchors, and
 transformation are defined by
 [Zax structural shapes and compatibility](structural-shapes-and-compatibility.md).
+Types whose own code calls their roles, explicitly chosen static or dynamic
+dispatch, and passing one implementation for many types are defined by
+[Zax contracts](contracts.md).
 
 It does not establish:
 
 - class inheritance or virtual dispatch;
-- a general interface, trait, concept, or structural-subtyping facility;
-- a whole-type `abstract` contract or required structural shape;
+- structural subtyping or a required structural shape;
 - generic deduction through preferred projection;
 - external authority to change an owner's exposure fences;
 - generalized parameter-origin result contracts beyond receiver `self`;

@@ -415,21 +415,21 @@ qualifier axis resolves to its applicable default. `abstract relaxed` is the
 narrow exception for role matching:
 
 ```zax
-ObserverContract :: type {
+ObserverParts :: type {
   exactObserve abstract : ()()
   observe abstract relaxed : ()()
 }
 
 Observer :: type {
-  contract own private : ObserverContract
+  parts private fulfill : ObserverParts
 
-  exactObserve fulfill contract.exactObserve final : ()() = {
+  exactObserve final fulfill parts : ()() = {
   }
 
-  observeReadonly fulfill contract.observe final : ()() readonly = {
+  observeReadonly final fulfill parts.observe : ()() readonly = {
   }
 
-  observeWritable fulfill contract.observe final : ()() mutable writable = {
+  observeWritable final fulfill parts.observe : ()() mutable writable = {
   }
 }
 ```
@@ -503,11 +503,35 @@ and
 
 ## Canonical ordering
 
-On the declaration-name side, canonical ordering is:
+Every list of words has one order, and the compiler rejects words out of
+order. A formatter may put them in order; no compiler is required to fix the
+order for you.
 
-1. place replacement;
-2. `unsafe pliable` or explicit `unpliable`; and
-3. the declaration colon.
+On the declaration-name side, after the name, the order is:
+
+1. composition words: `own preferred expose`;
+2. visibility: `private`;
+3. role form: `abstract optional relaxed`;
+4. place replacement: `final` or `varying`;
+5. `unsafe pliable` or explicit `unpliable`;
+6. contract dispatch: `static` or `dynamic`;
+7. last, `fulfill`, which makes a fulfill member or, followed by paths,
+   fulfills roles; or `partial` for a hook point; and
+8. the declaration colon.
+
+```zax
+naming own private static fulfill : Labelled
+onAssign private final fulfill hooks.assign : ()(rhs : MyCatalog readonly loan &) writable = { }
+hooks partial : MyCatalogHooks
+naming private own static fulfill : Labelled     // error: own comes before private
+```
+
+A declaration uses only the positions it needs. After `fulfill`, the only words
+allowed are role paths, so a name right after `fulfill` is always the start of
+a path, never a qualifier. A routed fulfillment such as `buffer fulfill parts via
+implementation.buffer` continues with `via` instead of a colon. Composition
+words and roles are taught in [composition](composition.md), and dispatch in
+[contracts](contracts.md).
 
 On the type-use side, read outward from the base type:
 
@@ -520,7 +544,11 @@ On the type-use side, read outward from the base type:
 7. then the independently qualified outer layer, when another layer follows,
    with its own pointer kind words, qualifiers, and stance; an array layer is
    written as its dimensions, then any storage clause, then its qualifiers,
-   then its stance;
+   then its stance. On a reference or pointer to a contract, the programmer
+   writes the dispatch, `static` or `dynamic`, right after `&` or `*`, as in
+   `Drawable readonly loan & dynamic`; a function parameter may leave it out to
+   let callers choose. The dispatch is the only word a reference layer carries,
+   and on a pointer it comes first after `*`;
 8. for a by-value parameter or result, `via` after the stance.
 
 The markers are spaced differently. `?` attaches to the name, qualifier, or
@@ -1417,9 +1445,10 @@ Diagnostics should:
   unavailable; and
 - distinguish an incomparable transfer from a strictly worse match.
 
-Canonical ordering is a formatting rule, not semantic precedence. Formatters
-preserve explicit qualification. Linters may identify compatible restatement or
-explicit defaults as redundant.
+Canonical ordering does not give one word precedence over another, but it is
+enforced: the compiler rejects words out of order. Formatters may fix the
+order and preserve explicit qualification. Linters may identify compatible
+restatement or explicit defaults as redundant.
 
 ## Costs and risks
 

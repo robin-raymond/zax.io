@@ -400,6 +400,24 @@ another `LocalEngine`.
 Complete forms and costs belong to
 [Zax composition](composition.md#outer-casting-to-an-immediate-container).
 
+### Contract members
+
+A reference or borrowing pointer to a [contract](contracts.md) borrows a
+contract fulfill member inside its container, like any member reference. The
+contract member as a whole can never be copied or moved out of its container;
+its stored members follow their own stances, as members do anywhere. Because
+the reference only borrows, the container must outlive every copy of the
+reference that is passed, stored, or returned, under the ordinary rules:
+
+```zax
+pick final : (result : Drawable readonly loan & dynamic)(
+  first : Drawable readonly loan & dynamic,
+  second : Drawable readonly loan & dynamic
+) = {
+  return first      // a returned loan, tied to the first argument's origin
+}
+```
+
 ### Optional payloads
 
 ```zax

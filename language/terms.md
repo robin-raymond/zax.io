@@ -398,10 +398,53 @@ Recognized forms and built-in availability are defined by the
 ## Constraint
 
 A **constraint** states which compile-time arguments a generic accepts. It is
-either a short-form `Boolean` function written in place of `type` or a
-`requires` clause. A `false` constraint makes a candidate not viable; it never
-describes what a generic body may use. See
+either a short form, a `Boolean` function or a contract name written in place
+of `type`, or a `requires` clause. A `false` constraint makes a candidate not
+viable; it never describes what a generic body may use. See
 [Zax generics](generics.md#constraints).
+
+## Abstract role and fulfill member
+
+An **abstract role** is a declaration that a type or contract lists for a
+containing type to supply, such as `onClose abstract : ()()`. A member declared
+with `fulfill`, as in `window fulfill : WindowParts`, is a **fulfill member**:
+the containing type must then **fulfill** each of the member type's roles with
+a declaration that names the role, such as
+`onClose final fulfill window : ()() = { }`. When a member is declared without
+`fulfill`, the container does not supply its type's roles. A role on a type
+creates no storage, implementation, or dispatch. See
+[Zax composition](composition.md#abstract-roles-and-explicit-fulfillment).
+
+## Contract
+
+A **contract** is a type-like declaration, `Name :: contract { ... }`, whose
+own functions may call or read its abstract roles. Because only a containing
+type can supply those roles, a contract value never exists outside a
+container. As a type, a contract appears only as the type of a fulfill member,
+as the type of an abstract role, or as the target of a reference or borrowing
+pointer to a fulfill member; a contract name can also be a generic constraint.
+A type **satisfies** a contract when it has exactly one fulfill member of that
+contract, directly or nested inside another of its contract fulfill members,
+that is visible everywhere the type is visible. "Contract" in this sense is distinct from ordinary phrases such as a
+callable's visible contract or the selected language contract for safety. See
+[Zax contracts](contracts.md).
+
+## Static and dynamic dispatch
+
+**Dispatch** is how code written for a contract calls or reads a particular
+container's fulfillments of the contract's roles. With **static dispatch**, the
+compiler builds a separate copy of that code for each concrete type, and the
+copy uses the fulfillments directly. With **dynamic dispatch**, one copy of the
+code is shared, and it finds the fulfillments through a **dispatcher**, a table
+for one container type and one contract; a dynamic reference or pointer holds
+the dispatcher, so it takes more space than an ordinary reference or pointer.
+The programmer writes the choice: `static` or `dynamic` on a contract fulfill
+member (except one that uses an outer contract's dispatch), `as static` or
+`as dynamic` when passing a value as a contract, and `static` or `dynamic`
+after `&` or `*` on a contract reference or pointer (except a parameter that
+lets the caller choose). Zax has no implicit dynamic dispatch. Dispatch is unrelated to a [binding](#binding) or
+a [callable binding kind](#callable-binding-kind). See
+[Zax contracts](contracts.md#static-and-dynamic-dispatch).
 
 ## Construction packet
 
@@ -687,8 +730,9 @@ Nothing generic exists at runtime. See [Zax generics](generics.md).
 
 ## Hook point
 
-A **hook point** is a type member whose contract of `abstract` roles may be
-fulfilled by any number of the type's partials. The type calls the roles, and
+A **hook point** is a type member, declared with `partial`, whose type's
+`abstract` roles may be fulfilled by any number of the type's partials. Its
+type must be a type, not a contract. The type calls the roles, and
 each call runs every fulfillment; if no partial fulfills a role, the compiler
 removes the call. It is the only route by which a type's own code reaches its
 partials. See
@@ -1327,6 +1371,9 @@ car.rpm        // published path
 car.engine.rpm // physical path to the same Integer
 ```
 
+A published path has the visibility of the inner member it names. Declaring
+the `own` member `private` hides the physical path, not the published one.
+
 Both paths reach the same place and therefore the same resident instance,
 lifetime, and qualifications. See
 [Zax composition](composition.md#publishing-stored-data-with-own).
@@ -1369,9 +1416,9 @@ An outer cast of a `strong` or `weak` pointer keeps its
 ownership role. The exact path matters when a container
 stores several members of the same type.
 
-The word `outer` has a separate contextual type use inside an abstract
-composition role, where it denotes the immediate container that activates the
-role. See [abstract roles and explicit fulfillment](composition.md#abstract-roles-and-explicit-fulfillment)
+The word `outer` has a separate contextual type use inside a type's abstract
+role, where it denotes the type of the container that fulfills the role. A contract's
+roles cannot use it. See [abstract roles and explicit fulfillment](composition.md#abstract-roles-and-explicit-fulfillment)
 and
 [Zax composition](composition.md#outer-casting-to-an-immediate-container).
 

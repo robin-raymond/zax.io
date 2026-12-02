@@ -55,6 +55,7 @@ using the language with the language maintainer who decides its design.
 | `project/rehydrate.md` | Generic source for the post-compaction copy/paste prompt | Current source; agents do not proactively read it |
 | `project/documentation.md` | Documentation architecture | Current for the concerns owned here |
 | `project/teaching-debt.md` | Suggested process for a separately assigned teaching refresh | Current task-specific guidance; not ordinary onboarding |
+| `project/review-prompt.md` | Instructions and current model choices for the reviews that validate promoted teaching | Current task-specific guidance; read when running a review, not ordinary onboarding |
 | `project/teaching-debt-log.md` | Durable unresolved current-owner teaching observations | Live non-authoritative queue; read only for targeted disposition or refresh |
 | `project/work/` | The one active numbered work unit | Non-normative working material |
 | `project/raw/` | Indexed future-work input whose lasting location is not yet known | Non-authoritative and available through consequence-driven reading |
@@ -1008,7 +1009,8 @@ After the dry run:
 2. Align on the lasting owners and coherent repository-wide change set.
 3. Wait for explicit edit authorization.
 4. Apply only the authorized promotion.
-5. Validate the resulting current documentation.
+5. Validate the resulting current documentation, including the comprehension
+   and sentence-level reviews described in [review prompts](review-prompt.md).
 
 Relocate useful content before archiving the working file. Current owners must
 not depend on archived work for meaning.
@@ -1129,6 +1131,14 @@ For an authorized documentation change, check the applicable items:
   a rule refers to. A model reads agent phrasing easily, so without that
   request it tends to pass sentences a human would stumble on. The language
   maintainer's own read-through remains the final test.
+- After a substantial promotion or teaching rewrite, a second independent
+  agent reviews every changed sentence, example comment, and table cell
+  against the colleague-voice and example rules, and reports clear errors
+  separately from judgment calls. The promoting agent decides on every
+  finding: it fixes the text, records the finding as teaching debt, or rejects
+  it with a reason. Run both reviews on a different model from the writer's
+  when possible. The instructions for both reviews and the current model
+  choices are in [review prompts](review-prompt.md).
 - Mirrored stable operating-prompt guidance agrees.
 - Both operating-prompt sources retain the generic active-work placeholder.
 - The `project/README.md` active-work pointer and next number agree with actual

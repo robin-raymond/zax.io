@@ -961,9 +961,9 @@ Car :: type {
 }
 ```
 
-When several appear, their canonical relative order is
-`own preferred expose`. A later general grammar and formatting sweep will place
-this modifier group relative to unrelated declaration and qualifier words.
+When several appear, they are written in the order `own preferred expose`.
+Where that group sits among other declaration words is defined by
+[canonical ordering](qualifiers.md#canonical-ordering).
 
 A route declaration names one particular target instead of publishing a whole
 eligible surface:
@@ -1003,89 +1003,68 @@ unmappable overload added later is an error rather than being silently omitted.
 complete structured operator form, regardless of which source would supply it.
 A later direct declaration in that outer family conflicts with the fence.
 
-An abstract role describes something that an immediate container must declare,
-or may elect to declare when the role is optional. The container makes that
-connection explicit with `fulfill`:
+A member's type may declare abstract roles: declarations for a containing type
+to supply. Writing `fulfill` as the last word before the colon makes the member
+a fulfill member, and the container must then supply each required role with a
+declaration that names the member or the role's path:
 
 ```zax
-start abstract : ()()
-
-begin fulfill contract.start final : ()() = {
-}
-```
-
-`start abstract` is requirement metadata, not a callable and not storage. `begin` is an ordinary callable declaration whose `fulfill` clause says
-why it exists and identifies the exact role it satisfies.
-
-A private stored contract can still activate roles through `own` without
-publishing a public data path:
-
-```zax
-ServiceContract :: type {
+ServiceParts :: type {
   start abstract : ()()
-}
-
-Service :: type {
-  contract own private : ServiceContract
-
-  begin fulfill contract.start final : ()() = {
-  }
-}
-```
-
-The carrier remains private. The directly written fulfilling declaration chooses
-its own visibility independently; explicit fulfillment does not reveal the
-carrier or its stored data.
-
-An optional role remains available for signature checking but does not make its
-fulfillment mandatory:
-
-```zax
-TelemetryContract :: type {
   report abstract optional : ()(event : Event readonly loan &)
 }
 
 Service :: type {
-  contract own private : TelemetryContract
+  parts private fulfill : ServiceParts     // Service must supply start, and may supply report
 
-  report fulfill contract.report final : (
-    event : Event readonly loan &
-  )() = {
+  start final fulfill parts : ()() = {     // short form: the role has this declaration's name
+  }
+
+  onReport final fulfill parts.report : ()(event : Event readonly loan &) = {   // long form
   }
 }
 ```
 
-Omitting `report` from `Service` would also be valid. If it is present, the
-`fulfill` path remains explicit and all normal compatibility checks apply.
-`abstract optional` supplies no default body or runtime hook.
+`start abstract` is a requirement, not a callable and not storage.
+`start final fulfill parts` is an ordinary callable declaration; its `fulfill`
+shows which role it fulfills. A fulfill member may be private, and you choose
+each fulfilling declaration's visibility separately. An optional role, such as
+`report`, may be left unfulfilled. When a member is declared without `fulfill`,
+the container does not supply its type's roles.
 
-Ordinary omission in an abstract role resolves qualifier defaults just as it
-does elsewhere. A callable role's omitted type-side stance is therefore
-`varying`, and a `final` fulfilling declaration is compatible with it because
-declaration-side `final` restricts only that declaration. A role that writes
-`final` on its type side rejects a `varying` fulfillment. See
+A member whose type is a [contract](contracts.md) is always a fulfill member.
+You also write `static` or `dynamic` before `fulfill`, as in
+`naming static fulfill : Labelled`, except on a member that uses an outer
+contract's dispatch: one declared inside another contract, or one that
+fulfills a contract's role whose type is a contract.
+
+Ordinary omission in a role resolves qualifier defaults just as it does
+elsewhere. A callable role on a type accepts either a fixed `final` function or
+a replaceable `varying` slot; words after the role's parameter list qualify the
+receiver, not whether the fulfillment is fixed. A contract's callable roles
+must be fulfilled by `final` functions. See
 [composition](composition.md#final-fulfillment-of-a-callable-role).
 
 `abstract relaxed` is the narrow opt-in that instead leaves only otherwise
 defaulted outer value axes, or callable receiver axes, open:
 
 ```zax
-ObserverContract :: type {
+ObserverParts :: type {
   observe abstract relaxed : ()()
 }
 
 MyObserver :: type {
-  contract own private : ObserverContract
+  parts private fulfill : ObserverParts
 
-  observeReadonly fulfill contract.observe final : ()() readonly = {
+  observeReadonly final fulfill parts.observe : ()() readonly = {
   }
 
-  observeWritable fulfill contract.observe final : ()() mutable writable = {
+  observeWritable final fulfill parts.observe : ()() mutable writable = {
   }
 }
 ```
 
-Each qualification-specialized declaration independently names and satisfies
+Each qualification-specialized declaration independently names and fulfills
 the relaxed role. They do not form a dispatch table or merge into one
 implementation. Explicit qualifiers remain required, and relaxation does not
 change parameter or result types, base type, arity, indirection, transfer stance,

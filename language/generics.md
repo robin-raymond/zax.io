@@ -1002,6 +1002,16 @@ The short form always declares a type parameter. It reads as "a type that
 satisfies `isTemperature`". The constraint lists every destination the body
 can produce.
 
+A [contract](contracts.md) name works in the same position.
+`(Shape : Drawable)` declares a type parameter that accepts only types
+satisfying `Drawable`, and is short for
+`(Shape : type) requires Shape satisfies Drawable`. A type satisfies a
+contract when it has exactly one fulfill member of that contract, directly or
+nested inside another of its contract fulfill members, that is visible
+everywhere the type is visible;
+[generic code over many values](contracts.md#generic-code-over-many-values)
+explains the rule and how the body passes a value on as the contract.
+
 ### Every element of a pack
 
 A short-form constraint also works on a
@@ -1215,6 +1225,12 @@ The constraint checked only `+`, so `String` was accepted and the body failed.
 Listing every operation the body needs moves the error to selection, where it
 reads as "rejected by the constraint". Either way it is an error.
 
+A [contract](contracts.md) constraint such as `(Shape : Drawable)` does not
+change this: the body is still checked for each instantiation. A function whose
+[contract parameter](contracts.md#passing-a-contract-to-a-function) lets the
+caller choose the dispatch is checked differently. That function is not
+generic, and its body is checked once against the contract.
+
 Two consequences:
 
 - An instantiation that is never used is never fully checked. A library can
@@ -1310,6 +1326,21 @@ Fmt$(Label : isText, Amount : type) :: type { }          // terms: isText(Label)
 
 b : Fmt$(String, Integer)
 // error: ambiguous; isString(Label) and isText(Label) are different terms
+```
+
+A contract term also brings the terms of every contract it
+[contains](contracts.md#contracts-inside-contracts), and every contract those
+contain. Containment is declared, so the comparison is still decidable. A
+contract that contains another is therefore more specific:
+
+```zax
+// FancyDrawable contains Drawable; AltDrawable also contains Drawable
+render$ final : (Shape : Drawable)()(shape : Shape readonly loan &) = { }       // terms: Drawable
+render$ final : (Shape : FancyDrawable)()(shape : Shape readonly loan &) = { }  // terms: FancyDrawable, Drawable
+render$ final : (Shape : AltDrawable)()(shape : Shape readonly loan &) = { }    // terms: AltDrawable, Drawable
+
+render(myFancyCircle)    // FancyDrawable wins over Drawable: it has Drawable's term and one more
+render(myBothCircle)     // error if both FancyDrawable and AltDrawable are viable: neither has all the other's terms
 ```
 
 To make one declaration a refinement of another, repeat the shared check
@@ -1705,7 +1736,8 @@ Future work owns:
 - folding across a pack whose elements have different types;
 - explicit qualifier-parameterized families;
 - a standard set of protocol constraints, such as for cursors, arrays, and
-  allocation policies, and any whole-type contract facility;
+  allocation policies, whether written as constraint functions or as
+  [contracts](contracts.md);
 - a dedicated form for specializing one exact type;
 - whether a non-`final` function may take `[<constant>]` inputs, given that
   such a function has no runtime function value to install in a replaceable

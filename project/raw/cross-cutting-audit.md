@@ -508,7 +508,9 @@ Each entry preserves:
 - **Resolution.** Every "not final", "not settled", or "illustrative" marker
   in current owners is either resolved or tracked by a live future-work owner.
 - **Activation pressure.** The final review before a specification.
-- **Current constraints.** None.
+- **Current constraints.** Work item 043 added one marker: the spelling of the
+  `is fulfilled` test, shared by hook points in partials and optional roles in
+  contracts.
 - **Disposition.** Open. Provenance: work item 038 review.
 
 ### Undefined canonical orders
@@ -524,8 +526,12 @@ Each entry preserves:
 - **Activation pressure.** The final review before a specification, or a
   construct's own review.
 - **Current constraints.** Defined orders: transfer stances
-  (`loan copy move last deep`) and `transfer` before `seal` in a type
-  definition.
+  (`loan copy move last deep`); `transfer` before `seal` in a type
+  definition; and the declaration-name side of a member declaration
+  (composition words, `private`, role form, `final` or `varying`, pliability,
+  `static` or `dynamic`, then `fulfill` or `partial`), defined in
+  [qualifiers](../../language/qualifiers.md#canonical-ordering) during work
+  item 043. Words after `+++` remain open, as the entry on that order records.
 - **Disposition.** Open. Provenance: work item 038 review.
 
 ### "Automatic fix" language

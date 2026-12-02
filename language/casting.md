@@ -37,7 +37,8 @@ unchecked reinterpretation carries `unsafe` in its spelling.
 
 `as` is an ordinary operator word. Most `as` operations are operators that a
 type chooses to declare. The language owns only a small set of exact `as ...`
-forms, such as stance restatement and structural compatibility, plus the
+forms, such as stance restatement, contract dispatch, and structural
+compatibility, plus the
 language-provided conversions of its own scalar types.
 
 ## Which operation do I want?
@@ -48,6 +49,7 @@ language-provided conversions of its own scalar types.
 | Convert my type to another type | `display := boiling as Fahrenheit` | [Writing your own `as`](#writing-your-own-as) below |
 | Wrap a value in an identity or enum type | `myCount := MyCount from myRaw` | [identity types](identity-types.md#admission), [enums](enums.md#generated-boundary-operations) |
 | Hand a value to a consumer as a move | `consume(myBuffer as move)` | [transfer stances](transfer-stances.md) |
+| Pass a value as a contract its type fulfills | `drawOne(myCircle as static)`, `drawOne(myCircle as dynamic)` | [contracts](contracts.md#passing-a-contract-to-a-function) |
 | Use compatible storage as another named type | `pixel : PixelPoint = kilometers as shape PixelPoint` | [structural shapes](structural-shapes-and-compatibility.md#protected-compatibility-conversions) |
 | Get the container from a member | `car : Car & = engine outer cast Car.engine` | [composition](composition.md#outer-casting-to-an-immediate-container) |
 | Own a member of a shared allocation | `engine : Engine * strong = inner car.engine` | [pointers](pointers-and-arenas.md#interior-pointers) |
@@ -191,6 +193,10 @@ alignment, or layout guarantee. Those facts become the programmer's
 responsibility, and a false claim has undefined consequences. The compiler
 still rejects a reinterpretation it proves impossible, even when `unsafe` is
 written.
+
+The destination is never a [contract](contracts.md#what-a-contract-can-never-be).
+A contract only works inside a container that fulfills its roles, and
+reinterpreted memory has no such container.
 
 Before reaching for `unsafe cast`, check whether a checked operation expresses
 the same intent. The

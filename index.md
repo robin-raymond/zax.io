@@ -39,6 +39,9 @@ producing them.
 - Read [Zax composition](language/composition.md) for named containment, data
   publication through `own`, expected-type projection through `preferred`,
   behavior exposure, abstract fulfillment, and outer casting.
+- Read [Zax contracts](language/contracts.md) for one implementation that
+  works with many types: contract declarations, taking them on, static and
+  dynamic dispatch, passing contracts to functions, and `satisfies`.
 - Read [Zax partials](language/partials.md) for adding operators, functions,
   and state to types you did not write, visibility grants, `seal` categories,
   added storage and its lifecycle, and hook points.
@@ -173,6 +176,7 @@ producing them.
 - [Variants](language/variants.md)
 - [Namespaces and modules](language/namespaces-and-modules.md)
 - [Composition](language/composition.md)
+- [Contracts](language/contracts.md)
 - [Partials](language/partials.md)
 - [Identity types](language/identity-types.md)
 - [Structural shapes and compatibility](language/structural-shapes-and-compatibility.md)

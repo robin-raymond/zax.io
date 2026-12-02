@@ -53,6 +53,15 @@ besides an address. Otherwise it is a **borrower**:
 | `strong` | a share of ownership | yes: hands over that share | yes |
 | `weak` | a weak registration | yes: hands over the registration | only after acquiring a `strong` pointer |
 
+A pointer to a [contract](contracts.md) is a borrower: it points at a contract
+member inside its container. The programmer writes its dispatch first after
+`*`, as in `Drawable readonly loan * dynamic`; a `dynamic` pointer also holds a
+dispatcher, a table of the container type's fulfillments, so it takes more
+space than an ordinary pointer. A function parameter may leave out the
+dispatch to let callers choose. Managed and owning pointers to a contract are
+not designed yet, so a `unique`, `strong`, `weak`, or raw `move` or `last`
+pointer to a contract is currently an error.
+
 An owner of what a pointer points to follows the owner stance rules; a borrower
 follows the borrower rules. See
 [owners and borrowers](transfer-stances.md#owners-and-borrowers) for the

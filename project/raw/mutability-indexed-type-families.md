@@ -136,26 +136,26 @@ Current composition can express separately named types that explicitly fulfill
 one shared role:
 
 ```zax
-ReadableContract :: type {
+ReadableParts :: type {
   count abstract : Integer
   read abstract : (result : Value)(index : Integer)
 }
 
 MyImmutableType :: type {
-  readable own : ReadableContract
+  readable fulfill : ReadableParts
 
-  count fulfill readable.count : Integer
-  read fulfill readable.read final :
+  count fulfill readable : Integer
+  read final fulfill readable :
     (result : Value)(index : Integer) = {
   }
 }
 
 MyMutableType :: type {
-  readable own : ReadableContract
+  readable fulfill : ReadableParts
 
-  count fulfill readable.count : Integer
+  count fulfill readable : Integer
   capacity : Integer
-  read fulfill readable.read final :
+  read final fulfill readable :
     (result : Value)(index : Integer) = {
   }
 }
@@ -165,6 +165,10 @@ This remains a viable alternative and may be simpler than introducing
 type-family semantics. The current
 [`abstract` and `fulfill` model](../../language/composition.md#abstract-roles-and-explicit-fulfillment)
 is compile-time role metadata, not virtual dispatch or a generic family.
+Declaring `ReadableParts` as a [contract](../../language/contracts.md) instead
+would also let generic code require it with `satisfies` and let functions
+accept either type with `as static` or `as dynamic`, though it still gives no
+family name or counterpart relationship.
 
 It does not necessarily provide:
 

@@ -5,7 +5,7 @@
 | Status | Raw future-work input / non-authoritative |
 | Audience | Future work extending generics into aliases, qualifier families, numeric factories, protocol constraints, or generated type families |
 | Applies To | Generic questions that remain open after the generic foundation became current design |
-| Owns | Preserved questions on generic aliases and forwards, alias and qualified type-identity discovery, qualifier-parameterized families, generic protected numeric conversion, Nothing policy per specialization, intrinsic numeric families and factories, relational pairs, associated-type facilities, fixed and floating specialization details, bounded size probing requirements, protocol and allocation-policy constraints, string terminator policies, whole-type contracts, generic enums and partials, an exact-type specialization form, variadic generic pressure (tuple-like types over a pack, folding across mixed packs, compile-time iteration over pack indexes), and their activation and retirement |
+| Owns | Preserved questions on generic aliases and forwards, alias and qualified type-identity discovery, qualifier-parameterized families, generic protected numeric conversion, Nothing policy per specialization, intrinsic numeric families and factories, relational pairs, associated-type facilities, fixed and floating specialization details, bounded size probing requirements, protocol and allocation-policy constraints, string terminator policies, generic enums and partials, an exact-type specialization form, variadic generic pressure (tuple-like types over a pack, folding across mixed packs, compile-time iteration over pack indexes), and their activation and retirement |
 | Does Not Own | Current generic behavior ([Zax generics](../../language/generics.md)), the current pack model ([Zax variadics](../../language/variadics.md)), or current declaration, scalar, type, and iteration behavior |
 | Source / Provenance | Legacy `meta-types.md` and `meta-functions.md` evidence together with operator-phrase review of type parameters and type-qualified discovery, work item `012` optional-depth substitution pressure, work item `015` allocation-policy pressure, work item `020` composition constraints, work item `034` partial deferrals, work item `036`, which promoted the generic foundation, and work item `037` variadic deferrals |
 
@@ -444,43 +444,6 @@ Future work must define how a declaration constrains:
 Those constraints must remain visible in callable compatibility and
 specialization. They must not infer a guarantee from hidden allocation history.
 
-## Whole-type abstract-contract pressure
-
-Member-level composition roles do not provide a whole-type contract. Future
-work may need a no-storage contract that describes the required shape of a type
-and can be used by constraints, structural matching, or composition.
-
-No source form is established, so this input does not invent a representative
-declaration. Future work must decide:
-
-- how the required value, callable, and operator shapes are written;
-- whether matching is nominal, structural, explicitly fulfilled, or a
-  combination;
-- which names, qualifications, transfer stances, labels, and result-origin
-  guarantees participate;
-- whether a generic body could then be checked against the contract once,
-  instead of per instantiation; and
-- how contract evolution affects existing specializations and fulfillments.
-
-A contract could appear as another `requires` term without changing the
-term-set ranking. The facility must not turn member-level `abstract` metadata
-into inheritance, runtime interface storage, a vtable, or implicit dynamic
-dispatch. A preferred route also cannot manufacture a whole-type contract or
-cause one to be inferred.
-
-The maintainer's direction for a `contract` form, a `satisfies` relation,
-generic types satisfying contracts, and an explicit, caller-written dynamic
-reference to a contract is preserved in
-[contracts and dynamic contract values](dynamic-contract-values.md). That
-dynamic form is explicit, so it does not conflict with the constraint against
-implicit dynamic dispatch.
-
-[Zax structural shapes and compatibility](../../language/structural-shapes-and-compatibility.md)
-supplies the accepted distinction among identity, direct and flattened shape,
-layout, operation permission, and whole-type conformance. Future contracts must
-use those meanings without treating a compatibility posture as a generic
-contract or making shape equality into implicit admission.
-
 ## Legacy string terminator policies
 
 Current string design defines concrete specializations:
@@ -687,7 +650,7 @@ Activate this input when generic aliases or forwards, qualifier-parameterized
 families, alias or qualified type-identity discovery, numeric factories,
 relational pairs, associated-type facilities, intrinsic fixed or floating
 specialization details, bounded size probing, protocol or allocation-policy
-constraints, whole-type contracts, string terminator policies, generic enums or
+constraints, string terminator policies, generic enums or
 partials, an exact-type specialization form, a heterogeneous value over a pack,
 accumulation across mixed pack items, or compile-time iteration over pack
 indexes is reviewed. Move

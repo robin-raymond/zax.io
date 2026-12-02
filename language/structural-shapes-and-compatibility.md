@@ -64,12 +64,16 @@ Structural code becomes predictable when it keeps these questions distinct:
    padding, and hidden state?
 4. **Permission:** May this source be recast, copied, viewed, decomposed,
    recomposed, or transformed into the requested destination?
-5. **Conformance:** Does the complete type satisfy a future no-storage
-   requirement for values, callables, operators, or other declarations?
+5. **Conformance:** Does the complete type satisfy a
+   [contract](contracts.md), a declared set of required values, callables,
+   and operators?
 
 The first three describe the value. Permission is supplied by source posture or
-an explicit operation. Whole-type conformance remains future generic and
-contract work; it adds no inheritance object, vtable, or runtime dispatch.
+an explicit operation. Conformance is defined by [Zax contracts](contracts.md):
+a type satisfies a contract only when it has a `fulfill` member of that
+contract, never because its stored shape happens to match. Fulfilling a
+contract adds no base-class part or table pointer to the type's instances;
+dispatch through a table happens only where the programmer writes `dynamic`.
 
 This model applies Zax's
 [Expressiveness serves clear intent](principles.md#expressiveness-serves-clear-intent)
@@ -560,6 +564,21 @@ These forms cannot be overloaded. Ordinary:
 
 continues to select applicable type-owned conversion. It does not silently
 request structural compatibility.
+
+A [contract](contracts.md#what-a-contract-can-never-be) is never the
+destination of these forms, of a posture-based conversion, or of a same-storage
+or coercive view. A contract can exist only inside a container that fulfills
+its roles, and a record with matching members has no such container:
+
+```zax
+// Labelled is a contract; myLabelRecord is an ordinary record with the same stored members
+view : Labelled readonly loan & dynamic =
+  myLabelRecord as shape Labelled readonly loan & dynamic    // error: a contract cannot be the destination of as shape
+```
+
+The other direction is ordinary: a contract member's stored data can be viewed
+as a complete type with the forms above, such as
+`myAccount.naming as shape LabelRecord &`.
 
 ### Value, assignment, and reference destinations
 
@@ -1848,7 +1867,7 @@ implementation mapping.
 
 Future focused work owns:
 
-- whole-type no-storage contracts and generic structural constraints;
+- generic structural constraints;
 - reflection of posture, anchors, shape, physical/alternate paths, tracking,
   scalar formats, reshape declarations, and hidden report identities;
 - future scalar families supplying their own safe/coercive leaf relationships;

@@ -916,9 +916,11 @@ MyValue :: type {
 `forbidden` is a hard prohibition. Generation or compatibility fallback cannot
 restore the operation.
 
-A type that needs another type in a composition to supply an operation uses an
-`abstract` role, which that container fulfills with `fulfill`; see
+A type that needs its container to supply an operation declares an `abstract`
+role, which a container with a fulfill member of that type supplies; see
 [`abstract` roles and `fulfill`](composition.md#abstract-roles-and-explicit-fulfillment).
+A [contract](contracts.md#construction-and-destruction) may declare `+++` and
+`---` for its own members, but neither may use its roles.
 Composition also defines `= via member.operation` adapters and
 `= forbidden family` exposure fences. Neither adds another form to this table.
 

@@ -12,6 +12,7 @@ reading path.
 | Start a new Zax design session | The language maintainer copies the block from [the handoff source](handoff.md) into the new session |
 | Recover the same session after context compaction | The language maintainer copies the block from [the rehydration source](rehydrate.md) into that session |
 | Understand what, where, and how Zax documents | Read the [documentation architecture](documentation.md) |
+| Review promoted teaching before it is accepted | Use the [review prompts](review-prompt.md) |
 | Perform an assigned teaching-debt refresh | Read the selected [teaching-debt log](teaching-debt-log.md) entries and [refresh guidance](teaching-debt.md) |
 | Choose a bounded future teaching refresh | Review the [teaching-debt log](teaching-debt-log.md) |
 | Conduct a targeted audit of completed work | Read the [archive guidance](archive/README.md) |
@@ -20,7 +21,7 @@ reading path.
 
 | Field | Value |
 | --- | --- |
-| Active work item | [043: Contracts](work/043-contracts.md) |
+| Active work item | None; work item `044` is being prepared |
 | Next work number | `044` |
 
 Agents receive either the handoff block or the rehydration block in chat. They

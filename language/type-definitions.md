@@ -460,6 +460,37 @@ construction, destruction, and replacement.
 
 They intentionally do not share one “active member” model.
 
+## Contracts are incomplete type definitions
+
+A [contract](contracts.md) is declared like a type, with `:: contract` in
+place of `:: type`, and may hold stored members, functions, and abstract roles.
+Unlike a type's functions, a contract's functions may call the contract's
+roles, so a contract value never exists on its own. A contract is used as a
+fulfill member inside a container that fulfills the contract's roles, and
+other code reaches it through a reference or borrowing pointer.
+
+```zax
+Labelled :: contract {
+  label : String
+  validate abstract : (result : Boolean)(name : String) readonly
+
+  rename final : ()(name : String) = {
+    if _.validate(name) {              // calls the container's fulfillment
+      _.label = name
+    }
+  }
+}
+
+Account :: type {
+  naming static fulfill : Labelled     // stores Labelled's label; static chooses static dispatch
+  validate final fulfill naming : (result : Boolean)(name : String) readonly = {
+    return name != ""
+  }
+}
+
+orphan : Labelled                      // error: a contract cannot exist outside a container
+```
+
 ## Explicit member layout
 
 Usually the compiler decides how members are aligned and how much padding sits
