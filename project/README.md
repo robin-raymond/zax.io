@@ -21,8 +21,8 @@ reading path.
 
 | Field | Value |
 | --- | --- |
-| Active work item | None; work item `045` is being prepared |
-| Next work number | `045` |
+| Active work item | [045: Dynamic pointers and placement information](work/045-dynamic-pointers.md) |
+| Next work number | `046` |
 
 Agents receive either the handoff block or the rehydration block in chat. They
 must not proactively read either source file during normal work. Read them only
