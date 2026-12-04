@@ -152,8 +152,28 @@ check during recovery. If compatible-type recovery is added, the claim's fact
 ("an erased owner holds this type") must say whether it means exactly this
 type or a compatible one.
 
+**An exact-match test.** Current design has two tests: `is type MyType` for the
+erased type alone, and `is recoverable as MyType readonly loan &`, which is
+true when recovery into that destination would succeed, including by
+narrowing the stance and qualifiers. A third test was considered and not
+added because nothing needs it yet:
+
+```zax
+// illustrative, not current design
+if opaque is exact type MyType writable copy & {
+  // the erased value was recorded with exactly this stance and these qualifiers
+}
+```
+
+It would answer a question the other two cannot: which destination is the
+widest that recovery accepts. Stances such as `copy` and `move` do not
+contain each other, so testing `is recoverable as` with one of them does not
+tell the program whether the other would also fit. Compatible-type recovery
+above would need to say how all three tests treat a compatible type.
+
 Activation: any review of type-erased ownership, opaque observers, or
-structural compatibility of owners.
+structural compatibility of owners; for the exact-match test, a program that
+needs the widest destination recovery accepts.
 
 ## Blockless `unique` disposal information
 
@@ -394,6 +414,27 @@ Future work must define:
 - and which guarantees an atomic pointer actually exposes.
 
 Pointer-layer `atomic` protects shared lifetime accounting only.
+
+### Contract owners hide the type thread transfer would check
+
+Current [contracts](../../language/contracts.md#owning-a-value-through-a-contract)
+allow `atomic` owning contract pointers, and allow moving a contract owner to
+another thread, although the compiler cannot check from the contract whether
+the hidden original type allows its values to move or be destroyed on
+another thread:
+
+```zax
+// Current design
+shapeOwner : Drawable loan * dynamic unique = myCircleOwner.drawing as dynamic as last
+worker.submit(shapeOwner as move)          // Circle's thread rules are not visible through Drawable
+shared : Drawable loan * dynamic strong atomic = inner myAtomicScene.circle.drawing as dynamic
+```
+
+This was a deliberate choice: let thread design tighten it if it proves
+wrong. Possible tightenings include a contract that requires every container
+to allow transfer, or a dispatcher entry that records whether the original
+type allows it. Thread work must decide which, and must not assume the
+compiler already checks contract owners.
 
 ## Arrays and relocated elements
 

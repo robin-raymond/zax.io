@@ -41,7 +41,8 @@ producing them.
   behavior exposure, abstract fulfillment, and outer casting.
 - Read [Zax contracts](language/contracts.md) for one implementation that
   works with many types: contract declarations, taking them on, static and
-  dynamic dispatch, passing contracts to functions, and `satisfies`.
+  dynamic dispatch, passing contracts to functions, owning a value through a
+  contract, getting the concrete type back, and `satisfies`.
 - Read [Zax partials](language/partials.md) for adding operators, functions,
   and state to types you did not write, visibility grants, `seal` categories,
   added storage and its lifecycle, and hook points.

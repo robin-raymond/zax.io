@@ -1766,9 +1766,12 @@ being claimed or tested. A target is never:
 - a data `via` route; or
 - a generated behavior surface.
 
-The operand is never a contract reference or pointer. Casting outward from a
-contract would recover the concrete type of its container, which
-[Zax contracts](contracts.md) does not allow.
+The operand is never a contract reference or pointer. A contract reference or
+pointer points at a contract member, but it is tied to the whole value that
+contains that member, unlike a reference to an ordinary member place. When it is `dynamic`, its original value comes back
+with a different operation,
+[`dynamic outer cast`](contracts.md#getting-the-concrete-type-back), which
+names a type instead of a member path.
 
 The operations are protected language forms, not overloadable operators.
 Their exact recognition and precedence are recorded by the
@@ -1830,6 +1833,56 @@ real control block; only its target place would be wrong.
 
 Temporaries and references whose origin has expired are ineligible for all
 forms. No outer cast revives an ended resident instance.
+
+### Whether the recovered container may be replaced
+
+A member's own type-side `final` or `varying` says nothing about its
+container's place: a member may be replaceable on its own inside a container
+that can never be replaced. So an outer cast never copies `final` or
+`varying` from the member to the container. When a proof, `outer tracked`
+metadata, or a control block records whether the container's place is
+`final` or `varying`, the recovered container gets that actual stance. When
+the selected language contract proves where the member came from, plain
+`outer cast` needs no claim, and the result gets the container's actual
+stance. When the compiler cannot prove the origin, a `safe<exact-origin>`
+claim lets the programmer vouch for it; where the compiler can prove it, the
+claim is redundant and the compiler reports it. The programmer vouches only
+for where the member came from, not for how the container's place is
+declared, so the result uses the safe default in the table below. The example
+shows that case:
+
+```zax
+Car :: type {
+  engine varying : Engine varying        // the engine can be replaced on its own
+}
+
+parked final : Car final = makeCar()     // this Car's place can never be replaced
+
+inspect final : ()(engine : Engine writable loan &) = {
+  safe<exact-origin>{
+    car final : Car writable varying loan & = engine outer cast Car.engine
+    // the cast gives type-side varying and declaration-side final;
+    // declaring car with declaration-side varying would be an error
+    car .= makeCar()    // error: car is declaration-side final, so it cannot replace the Car
+    use(car.engine)     // fine: car can still be used like any writable Car reference
+  }
+}
+
+inspect(parked.engine)  // the Car behind car would be parked, whose place is final
+```
+
+| How the origin is settled | The recovered container's `final` or `varying` |
+| --- | --- |
+| Proof | The actual stance, known from the container's declaration |
+| `tracked outer cast` using `outer tracked` | The actual stance, recorded in the `outer tracked` metadata |
+| `tracked outer cast` on a managed pointer whose outward step reaches its allocation root | The actual stance, recorded in the control block with the root and its type |
+| A `safe<exact-origin>` claim | Whatever the container's actual declaration, the result is type-side `varying` and declaration-side `final`. It must allow for another path replacing the container, and it cannot replace the container itself. |
+
+The last row follows the ordinary
+[qualifier rules](qualifiers.md#type-side-truth-versus-declaration-side-permission):
+a place that might be `varying` may not be presented as `final`, and code
+cannot replace a place through a path that does not know whether the place
+is `varying`.
 
 These operations apply the reusable claim and proof model in
 [safety and analysis](safety-and-analysis.md). Their reference origins and
@@ -1976,13 +2029,15 @@ Engine :: type outer tracked {
 }
 ```
 
-The metadata describes the current resident instance's placement. It is not
-ordinary user state copied unchanged from a source value. A standalone `Engine`
-and an engine resident at `Car.engine` have different placement relationships.
+The metadata describes the current resident instance's placement, including
+whether the container's place is `final` or `varying`, which construction
+already knows. It is not ordinary user state copied unchanged from a source
+value. A standalone `Engine` and an engine resident at `Car.engine` have
+different placement relationships.
 
 For structural reasoning, `outer tracked` contributes one hidden component at
-the tracked value's relative root. The component is atomic: flattening never
-enters its implementation. Aligned components with the same placement-metadata
+the tracked value's relative root. The component is indivisible: flattening
+never enters its implementation. Aligned components with the same placement-metadata
 contract may participate in safe compatibility even when the outer nominal
 identities differ. A missing, misaligned, or semantically different component
 prevents safe shape/layout compatibility.
@@ -2078,7 +2133,9 @@ Required composition diagnostics include:
 - a plain `outer cast` for which the selected contract does not establish
   exact-origin proof;
 - `tracked outer cast` or `tracked via` without the required `outer tracked`
-  capability, or with a result shape that does not match its operand (an
+  capability (a managed pointer whose outward step reaches its allocation root
+  needs none, because its control block supplies the check), or with a result
+  shape that does not match its operand (an
   optional reference for a reference operand, a same-role pointer for a pointer
   operand);
 - selected-contract proof making `tracked outer cast` or `tracked via`
@@ -2087,7 +2144,10 @@ Required composition diagnostics include:
   requires the plain form;
 - a plain `outer cast` or non-optional `via` with neither contract proof nor
   a `safe<exact-origin>` claim;
-- a provenance claim proved false; and
+- a provenance claim proved false;
+- a contract reference or pointer as an outer-cast operand;
+- replacing a container through an outer-cast result when only a
+  `safe<exact-origin>` claim established its origin; and
 - an outer cast from a temporary or expired origin.
 
 Exact diagnostic identifiers and presentation remain future diagnostics work.

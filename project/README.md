@@ -21,7 +21,7 @@ reading path.
 
 | Field | Value |
 | --- | --- |
-| Active work item | [044: Contract ownership and type recovery](work/044-contract-ownership.md) |
+| Active work item | None; work item `045` is being prepared |
 | Next work number | `045` |
 
 Agents receive either the handoff block or the rehydration block in chat. They

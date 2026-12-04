@@ -53,14 +53,20 @@ besides an address. Otherwise it is a **borrower**:
 | `strong` | a share of ownership | yes: hands over that share | yes |
 | `weak` | a weak registration | yes: hands over the registration | only after acquiring a `strong` pointer |
 
-A pointer to a [contract](contracts.md) is a borrower: it points at a contract
-member inside its container. The programmer writes its dispatch first after
-`*`, as in `Drawable readonly loan * dynamic`; a `dynamic` pointer also holds a
-dispatcher, a table of the container type's fulfillments, so it takes more
-space than an ordinary pointer. A function parameter may leave out the
-dispatch to let callers choose. Managed and owning pointers to a contract are
-not designed yet, so a `unique`, `strong`, `weak`, or raw `move` or `last`
-pointer to a contract is currently an error.
+A pointer to a [contract](contracts.md) points at a contract member inside its
+container. The programmer writes its dispatch first after `*`, as in
+`Drawable readonly loan * dynamic`; a `dynamic` pointer also holds a
+dispatcher, a table of the container's fulfillments for that fulfill member,
+so it takes more space than an ordinary pointer. A raw `copy` or `loan`
+contract pointer is a borrower, and on a parameter of that kind the
+programmer may leave out the dispatch to let callers choose. A `unique`,
+`unique shareable`, `strong`, or raw `move` or `last` contract pointer owns
+the whole value that contains the contract member, and a `weak` contract
+pointer observes that value as any `weak` pointer does. Each of these is
+always `dynamic`, and its pointed-to contract member is always `loan`, as in
+`Drawable loan * dynamic unique`;
+[owning a value through a contract](contracts.md#owning-a-value-through-a-contract)
+describes how to form one.
 
 An owner of what a pointer points to follows the owner stance rules; a borrower
 follows the borrower rules. See
@@ -930,6 +936,13 @@ blockless `unique` never holds an interior pointer, and why shedding a control
 block requires a pointer to target its allocation root. Shedding from an interior
 target fails like a failed claim: the `unique` destination is vacant.
 
+A blockless `unique` [contract owner](contracts.md#owning-a-value-through-a-contract)
+points at a contract member but owns the whole value that contains that
+member. The owner's dispatcher can find where that containing value starts,
+but not where any larger allocation enclosing the value starts, so the
+containing value itself must be the allocation root. The same rule applies to
+an owning raw contract pointer.
+
 ### Strong ownership
 
 ```zax
@@ -1297,7 +1310,11 @@ if sharedOwner is allocation root {
 
 `is allocation root` depends only on which place the pointer currently targets.
 A compiler that proves a claim targets an interior place reports an error
-instead of producing a runtime failure.
+instead of producing a runtime failure. On a
+[contract owner](contracts.md#changing-an-owners-role), which points at a
+contract member, `is allocation root` asks whether the whole value containing
+that member is the allocation root: true for a `Circle` allocated on its own,
+false for a `Circle` stored as a member of an allocated `Scene`.
 
 ### Transfer state and lifetime are independent
 
@@ -1435,10 +1452,15 @@ if opaque is type MyType {
 Transparent aliases compare as their canonical target; identity types remain
 distinct. The probe does not establish liveness or ownership-transition
 success. It counts only when the compiler can follow it: a test buried in a
-complicated expression may leave the recovery checked.
+complicated expression may leave the recovery checked. A separate test,
+`opaque is recoverable as MyType readonly loan &`, asks whether recovery into
+a whole destination type, with its qualifiers and stance, would succeed, as
+[`OpaqueReferenceObserver`](#opaquereferenceobserver) shows.
 
 When you know the type but have no test the compiler can follow, a
-`safe<opaque-type>` claim recovers without the type-witness check:
+`safe<opaque-type>` claim recovers without the type-witness check. The claim
+vouches that recovery into the written destination fits, in type and in the
+qualifiers it requests:
 
 ```zax
 safe<opaque-type>{
@@ -1523,32 +1545,65 @@ the same place and extends no lifetime.
 Direct recovery must state the type, stance, and qualifiers explicitly. It
 follows the same narrowing rule as `OpaqueObserver`: a loan put into `opaque`
 can only be recovered as `loan`, and recovery may turn `writable` into
-`readonly` but never the reverse. Because a reference cannot be vacant, a
-runtime type, stance, or qualifier mismatch panics (and a statically visible
-mismatch is a compile error):
+`readonly` but never the reverse.
+
+The observer itself always holds a target, but recovering a typed reference
+from it can still fail, like every other recovery from an erased value. So
+recovery gives an optional reference, absent when the type, stance, or
+qualifiers do not match at run time. When the compiler can see both sides, a
+mismatch is a compile error instead. For an observer whose origin the
+compiler cannot see:
 
 ```zax
-typedAgain : MyType loan & = opaque
+typedAgain : MyType loan & ? = opaque      // absent unless opaque holds a MyType loan
 ```
 
-Preflight with `is type` establishes a flow fact and avoids a repeated type
-check:
+An `is type MyType` test proves only the type, so recovery after it still
+gives an optional reference: the stance or qualifiers could still differ. To
+get a non-optional reference, use `is recoverable as` with the whole
+destination type, including its qualifiers and stance. The test is true when
+recovery into that destination would succeed, and recovery into the same
+destination, or a narrower one, then needs no second check:
 
 ```zax
-if opaque is type MyType {
-  typedAgain : MyType loan & = opaque
-  use(typedAgain)
+typed : MyType writable copy & = value
+opaque : OpaqueReferenceObserver = typed
+
+if opaque is recoverable as MyType readonly loan & {
+  reader : MyType readonly loan & = opaque     // non-optional: the test proved this recovery fits
+  use(reader)
 }
+
+opaque is recoverable as MyType writable move &   // false: move was never put in
 ```
+
+`is recoverable as` does not require an exact match: `typed` was erased as
+`writable copy`, and the test for `readonly loan` is true because recovery may
+narrow both. A recovery into a wider destination than the one tested, such as
+`writable` after testing `readonly`, stays optional.
 
 Safe recovery from either observer preserves or narrows stance and access
 qualifiers, never manufactures ownership, and requires the recorded `immutable`
 or `final` truth to match.
 
-An `OpaqueOwner` and `OpaqueObserver` may be paired by a programmer-defined
-generic when code needs erased allocation lifetime plus an erased interior
-target. The wrapper must prove the origin/lifetime relationship; merely storing
-the two values together does not establish it.
+The `safe<opaque-type>` claim described in
+[safe owner recovery](#safe-owner-recovery) works for both observers too. It
+vouches for the same fact as `is recoverable as`: recovery into the written
+destination fits, in type, stance, and qualifiers. So recovery from an
+`OpaqueReferenceObserver` inside the claim gives a non-optional reference:
+
+```zax
+safe<opaque-type>{
+  reader : MyType readonly loan & = opaque   // you vouch opaque holds a MyType that can be recovered as readonly loan
+}
+```
+
+An `OpaqueOwner` already keeps an interior target that `inner` formed. When
+code needs erased allocation lifetime together with an interior address that
+`inner` cannot form, such as a dynamic array element, a programmer-defined
+generic may pair an `OpaqueOwner` with an `OpaqueObserver`. The generic's code
+must establish that the allocation outlives the observed address; merely
+storing the two values together does not establish it.
 
 ## Interior pointers
 

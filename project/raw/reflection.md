@@ -224,9 +224,10 @@ member or callable category:
 
 Contracts add their own questions: whether reflection can list the contracts a
 type satisfies, the roles of a contract, the dispatch of a contract reference,
-and whether reflection is the route to recovering the concrete type behind a
-dynamic contract reference. The last question is also preserved in
-[contract follow-ons](contract-follow-ons.md).
+and the original type behind a dynamic contract lens. Getting the original
+value back is not a reflection question: current
+[contracts](../../language/contracts.md#getting-the-concrete-type-back) does it
+with `dynamic outer cast`. Reflection would only report the type.
 
 Future work must decide the metadata identities, enumeration rules, visibility,
 source presentation, and links among these categories. In particular, several

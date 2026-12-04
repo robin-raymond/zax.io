@@ -421,8 +421,9 @@ A **contract** is a type-like declaration, `Name :: contract { ... }`, whose
 own functions may call or read its abstract roles. Because only a containing
 type can supply those roles, a contract value never exists outside a
 container. As a type, a contract appears only as the type of a fulfill member,
-as the type of an abstract role, or as the target of a reference or borrowing
-pointer to a fulfill member; a contract name can also be a generic constraint.
+as the type of an abstract role, or as the target of a reference or pointer,
+borrowing or owning, to a fulfill member (a [contract lens](#contract-lens));
+a contract name can also be a generic constraint.
 A type **satisfies** a contract when it has exactly one fulfill member of that
 contract, directly or nested inside another of its contract fulfill members,
 that is visible everywhere the type is visible. "Contract" in this sense is distinct from ordinary phrases such as a
@@ -433,18 +434,38 @@ callable's visible contract or the selected language contract for safety. See
 
 **Dispatch** is how code written for a contract calls or reads a particular
 container's fulfillments of the contract's roles. With **static dispatch**, the
-compiler builds a separate copy of that code for each concrete type, and the
-copy uses the fulfillments directly. With **dynamic dispatch**, one copy of the
+compiler builds a separate copy of that code for each concrete type and
+fulfill member, and the copy uses the fulfillments directly. With **dynamic dispatch**, one copy of the
 code is shared, and it finds the fulfillments through a **dispatcher**, a table
-for one container type and one contract; a dynamic reference or pointer holds
-the dispatcher, so it takes more space than an ordinary reference or pointer.
+of the container type's fulfillments for one fulfill member; a dynamic
+reference or pointer holds the dispatcher, so it takes more space than an
+ordinary reference or pointer.
 The programmer writes the choice: `static` or `dynamic` on a contract fulfill
 member (except one that uses an outer contract's dispatch), `as static` or
 `as dynamic` when passing a value as a contract, and `static` or `dynamic`
-after `&` or `*` on a contract reference or pointer (except a parameter that
-lets the caller choose). Zax has no implicit dynamic dispatch. Dispatch is unrelated to a [binding](#binding) or
+after `&` or `*` on a contract reference or pointer (except a borrowing
+parameter that lets the caller choose; an owning contract pointer always
+writes `dynamic`). Zax has no implicit dynamic dispatch. Dispatch is unrelated to a [binding](#binding) or
 a [callable binding kind](#callable-binding-kind). See
 [Zax contracts](contracts.md#static-and-dynamic-dispatch).
+
+## Contract lens
+
+A **contract lens** is a reference or pointer to a contract fulfill member.
+It points at that member, and code using it can access only the contract's
+members and roles. The value that contains the member is the lens's
+**original value**: the lens's qualifiers describe the original value, an
+owning lens owns it, and [`dynamic outer cast`](#outer-cast) gets it back from
+a dynamic lens:
+
+```zax
+shape : Drawable readonly loan & dynamic = myCircle as dynamic   // a contract lens; its original value is myCircle
+circle : Circle readonly loan & ? = shape dynamic outer cast Circle
+```
+
+A contract lens is different from a [union lens](#union-admissible-type-and-union-lens),
+and unrelated to the getter and setter objects that some functional languages
+call lenses. See [Zax contracts](contracts.md#passing-a-contract-to-a-function).
 
 ## Construction packet
 
@@ -1076,12 +1097,14 @@ Lending is always allowed, for owners and borrowers alike. See
 
 ## Opaque owner and observers
 
-An **`OpaqueOwner`** retains a managed allocation-root ownership relationship
-while hiding typed access.
+An **`OpaqueOwner`** retains one managed ownership or weak relationship,
+including a pointer's interior target, while hiding typed access.
 
-An **`OpaqueObserver`** is a possibly vacant, nonowning type-erased pointer
-target. An **`OpaqueReferenceObserver`** is a non-vacant, fixed type-erased
-reference target.
+An **`OpaqueObserver`** is a possibly vacant, nonowning type-erased pointer. An
+**`OpaqueReferenceObserver`** is a non-vacant type-erased reference bound to
+one fixed place; recovering a typed reference from it can still fail, so
+recovery gives an optional reference unless an `is recoverable as` test or a
+`safe<opaque-type>` claim establishes that the recovery fits.
 
 All preserve private exact type/origin/capability facts for safe recovery
 without creating an arbitrary “any” value. See
@@ -1407,7 +1430,9 @@ possibleCar : Car & ? = engine tracked outer cast Car.engine
 ```
 
 Plain `outer cast` requires a proof mandated by the selected language contract
-and returns a non-optional reference without runtime tracking.
+(the language's analysis rules, unrelated to a Zax `contract` declaration) and
+returns a non-optional reference, or a same-role pointer for a pointer
+operand, without runtime tracking.
 `tracked outer cast` checks the placement at runtime; a reference operand
 produces an optional reference, and a pointer operand produces a same-role
 pointer that is vacant on failure. Inside `safe<exact-origin>{...}`, plain
@@ -1415,6 +1440,14 @@ pointer that is vacant on failure. Inside `safe<exact-origin>{...}`, plain
 An outer cast of a `strong` or `weak` pointer keeps its
 ownership role. The exact path matters when a container
 stores several members of the same type.
+
+**`dynamic outer cast`** is a separate operation that gets back the
+[original value](#contract-lens) behind a dynamic contract reference or
+pointer. The programmer writes a type rather than a member path, because the
+dispatcher already records the member, and the cast checks the type at run
+time:
+`circle : Circle readonly loan & ? = shape dynamic outer cast Circle`. See
+[Zax contracts](contracts.md#getting-the-concrete-type-back).
 
 The word `outer` has a separate contextual type use inside a type's abstract
 role, where it denotes the type of the container that fulfills the role. A contract's

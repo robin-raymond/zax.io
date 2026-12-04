@@ -785,6 +785,32 @@ only makes the unchecked form behave sensibly. Borrowing through `p.` is
 taught in
 [pointers and arenas](pointers-and-arenas.md#borrowing-through-p).
 
+### A vacant contract pointer uses its original type's Nothing instance
+
+A contract has no Nothing instance of its own, because a contract member never
+exists outside a value of some type. A contract pointer is always formed from
+a value or a typed pointer of a concrete type, and it keeps the dispatcher of
+one of that type's fulfill members even when it is vacant. The vacant
+contract pointer's stored state is vacant, like any vacant pointer; an
+access through it is handled as an access through a vacant pointer of that
+concrete type, so its semantic target is the contract member of that type's
+Nothing instance:
+
+```zax
+// Circle fulfills Drawable through its member drawing
+shapeOwner : Drawable loan * dynamic unique = (: Circle * unique).drawing as dynamic as last
+// vacant, holding the dispatcher of Circle's drawing member; forming it touched no memory
+shapeOwner.draw()    // error: shapeOwner is proved vacant here
+```
+
+Where an access is unchecked, as through a `* unsafe` contract pointer, it
+reaches `Circle`'s Nothing instance under `Circle`'s Nothing policy, exactly as
+an unchecked access through a vacant `Circle` pointer would.
+
+Forming a contract pointer from a member path, as in `.drawing` above, is not a
+dereference either, for the same reason as `p.`. Complete behavior belongs to
+[Zax contracts](contracts.md#every-contract-pointer-has-a-dispatcher).
+
 ## Hardware-assisted traps are not portable guarantees
 
 When target hardware can protect compiler-provided Nothing backing from writes,

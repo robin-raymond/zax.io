@@ -52,6 +52,7 @@ language-provided conversions of its own scalar types.
 | Pass a value as a contract its type fulfills | `drawOne(myCircle as static)`, `drawOne(myCircle as dynamic)` | [contracts](contracts.md#passing-a-contract-to-a-function) |
 | Use compatible storage as another named type | `pixel : PixelPoint = kilometers as shape PixelPoint` | [structural shapes](structural-shapes-and-compatibility.md#protected-compatibility-conversions) |
 | Get the container from a member | `car : Car & = engine outer cast Car.engine` | [composition](composition.md#outer-casting-to-an-immediate-container) |
+| Get the value behind a dynamic contract reference or pointer | `circle : Circle readonly loan & ? = shape dynamic outer cast Circle` | [contracts](contracts.md#getting-the-concrete-type-back) |
 | Own a member of a shared allocation | `engine : Engine * strong = inner car.engine` | [pointers](pointers-and-arenas.md#interior-pointers) |
 | Take an address, or follow a pointer | `pointer : MyValue * = value`, `view : MyValue & = pointer.` | [declarations](declarations-and-bindings.md), [Nothing instances](nothing-instances.md#pointer-dereference-is-unchecked) |
 | Store an address as an integer | `myAddress : UPointer = myPointer as UPointer` | [Pointers and integers](#pointers-and-integers) below |
@@ -196,7 +197,13 @@ written.
 
 The destination is never a [contract](contracts.md#what-a-contract-can-never-be).
 A contract only works inside a container that fulfills its roles, and
-reinterpreted memory has no such container.
+reinterpreted memory has no such container. Changing a stance with
+[`unsafe cast as last`](#changing-a-stance-with-unsafe-cast-as) on a borrowing
+contract pointer is different: the pointer already came from a real container
+and holds its dispatcher, so the cast changes only the pointer's stance, not
+its type. Writing it asserts that the value containing the contract member is
+an allocation root that nobody else owns, as
+[changing an owner's role](contracts.md#changing-an-owners-role) describes.
 
 Before reaching for `unsafe cast`, check whether a checked operation expresses
 the same intent. The

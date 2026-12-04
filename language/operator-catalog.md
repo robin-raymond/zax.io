@@ -45,7 +45,7 @@ Zax recognizes:
 | Bitwise | `~`, `&`, `\|`, `^`, `&~`, phrases, counts, masks, shifts, and rotations |
 | Presence and lifecycle | `?value`, `value.`, `value .= source`, `liveness probe value`, `strong count probe value`, `value is allocation root`, `binding kind of value`, `reset value`, `vacate value`, `unsafe vacate value`, `last value`, `move value`, `take values[range]`, `last values[range]` |
 | Conversion/admission | `as`, `narrowing as`, `from`, `optional from`, `narrowing from`, `unchecked from`, `unsafe from`, `pointer as UPointer` |
-| Container and member navigation | `outer cast`, `tracked outer cast`, `inner` |
+| Container and member navigation | `outer cast`, `tracked outer cast`, `dynamic outer cast`, `inner` |
 | Structural compatibility | `as shape`, `as flattened shape`, `as layout`, `as flattened layout`, safe/unsafe coercive `as`, `anchor` |
 | Unchecked reinterpretation | `unsafe cast` |
 | Structural mapping | `>-`, `-<`, `-<>-`, with result-routing and `reshape` integration |
@@ -558,8 +558,10 @@ safe<exact-origin>{
 
 The right operand is an exact resident stored-member path, not a type. These are
 protected forms: user code cannot declare any of them. Plain `outer cast`
-requires selected-contract static proof that every origin reaching this site is
-the exact path and produces a non-optional result without tracking.
+requires static proof, under the selected language contract (the language's
+analysis rules, unrelated to a Zax `contract` declaration), that every origin
+reaching this site is the exact path, and produces a non-optional result
+without tracking.
 `tracked outer cast` checks the relationship at runtime, using the
 `outer tracked` placement capability or, for a managed pointer whose outward
 step reaches its allocation root, its control block. A reference operand
@@ -569,10 +571,30 @@ operation's exact origin, retaining it requires
 `intent<redundant-outer-tracking>`; compiler-private proof does not.
 Inside a `safe<exact-origin>{...}` claim, plain `outer cast` trusts the
 programmer's provenance claim instead of proof. An outer cast of a `strong` or
-`weak` pointer keeps its role and control block. The operand is never a
-reference or pointer to a [contract](contracts.md#what-a-contract-can-never-be).
+`weak` pointer keeps its role and control block. The operand of `outer cast`
+and `tracked outer cast` is never a reference or pointer to a contract.
 Complete behavior belongs to
 [Zax composition](composition.md#outer-casting-to-an-immediate-container).
+
+Another exact binary phrase, `dynamic outer cast`, gets back the value behind
+a dynamic contract reference or pointer:
+
+```zax
+recovered : Container readonly loan & ? =
+  dynamicContractReference dynamic outer cast Container
+ownerBack : Container loan * unique =
+  dynamicContractOwner dynamic outer cast Container as move
+```
+
+Its right operand is a type identity, as for `is type Type`, not a member
+path. A following post-unary stance therefore applies to the whole cast:
+the second example means `(dynamicContractOwner dynamic outer cast Container)
+as move`, and the stance applies to the operand pointer's ownership.
+Parentheses are also valid. A reference operand produces an optional
+reference; a pointer operand produces a same-role pointer that is vacant on
+failure. Inside a `safe<exact-origin>{...}` claim, the type check is skipped,
+and a reference operand produces a non-optional reference. Complete behavior
+belongs to [Zax contracts](contracts.md#getting-the-concrete-type-back).
 
 ### Interior-pointer form
 
@@ -634,8 +656,17 @@ a place that expects that contract:
 | Form | Result role |
 | --- | --- |
 | `value as static` | A static reference or borrowing pointer to `value`'s fulfill member of the expected contract, for code the compiler builds for `value`'s concrete type |
-| `value as dynamic` | A dynamic reference or borrowing pointer to that fulfill member, which also holds the dispatcher for `value`'s type |
+| `value as dynamic` | A dynamic reference or borrowing pointer to that fulfill member, which also holds that fulfill member's dispatcher |
 | `value.member as static`, `value.member as dynamic` | The same, for the named fulfill member |
+| `pointer as dynamic as last`, `pointer.member as dynamic as last` | Grouped as `(pointer as dynamic) as last`: an owning dynamic contract pointer, formed from the owning `pointer` and accepted by an owning contract-pointer destination; `as move` works the same way |
+
+`as` phrases group from the left. A later `as` phrase replaces an earlier one
+only when both write a transfer stance or both write a dispatch choice, so
+`(pointer as dynamic) as last` gives dynamic dispatch and a `last` transfer
+together. Whenever a contract pointer is
+formed from a path that starts at `pointer`, the path only selects the
+fulfill member and does not dereference `pointer`; a following transfer
+stance applies to `pointer`.
 
 Without a member name, the compiler looks for the one fulfill member of the
 expected contract that counts toward `satisfies`: visible everywhere the type
@@ -698,6 +729,14 @@ defined by [Zax Nothing instances](nothing-instances.md).
 `value is type Type` is an ordinary-phrase-level protected binary form whose
 right operand is a concrete type identity. It probes the exact hidden type of an
 opaque owner or observer without recovering access.
+
+`value is recoverable as DestinationType` is a separate protected binary form
+at the same level. Its right operand is a whole destination type with its
+qualifiers and stance, such as `MyType readonly loan &`, and the test is true
+only when recovery from the opaque value into that destination would succeed.
+The right operand ends at the type, so a following post-unary phrase applies
+to the whole test. Complete behavior belongs to
+[Zax pointers, allocation, and arenas](pointers-and-arenas.md#opaquereferenceobserver).
 
 Recovering typed ownership without the type check uses the ordinary recovery
 `opaque as last` inside a `safe<opaque-type>{...}` claim rather than a

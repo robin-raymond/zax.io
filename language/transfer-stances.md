@@ -194,6 +194,23 @@ Two stance words need two `as` keywords:
 result := source as move copy // error: write `as move` or `as copy`
 ```
 
+`as static` and `as dynamic`, which choose how a value is passed as a
+[contract](contracts.md#passing-a-contract-to-a-function), write a dispatch
+choice, not a stance. `as` phrases group from the left, and a later `as`
+phrase replaces an earlier one only when both write a transfer stance, as in
+`source as move as copy`, or both write a dispatch choice. An `as dynamic`
+followed by `as last` gives dynamic dispatch and a `last` transfer together:
+
+```zax
+// myCircleOwner : Circle * unique, and Circle fulfills Drawable through its member drawing
+shapeOwner : Drawable loan * dynamic unique = myCircleOwner.drawing as dynamic as last
+// groups as (myCircleOwner.drawing as dynamic) as last:
+// dynamic dispatch, and a last transfer of myCircleOwner's ownership
+```
+
+[Owning a value through a contract](contracts.md#forming-an-owner) explains
+what the transfer applies to in that form.
+
 A stance can also be written on an expansion of several arguments, such as
 `from items as last`. It then applies to each item separately, as
 [a stance on several items](#a-stance-on-several-items) explains.
@@ -2615,6 +2632,11 @@ install final : ()(device : MyDevice loan * unique) = {
 
 A pinned value owned by a movable pointer stays at the same address while the
 pointer is handed around.
+
+An owning pointer to a [contract](contracts.md#owning-a-value-through-a-contract)
+always pins what it points to: the programmer writes `loan` on the pointed-to
+contract member, as in `Drawable loan * dynamic unique`, because a contract
+member can never leave its container. The pointer itself can still be moved.
 
 Allocation, how ownership passes between pointer kinds, the one rule that
 applies only to raw pointers, borrowing through `p.`, and why a `unique`

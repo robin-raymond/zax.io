@@ -166,7 +166,7 @@ Each category names one fact. The domain owner defines the fact precisely.
 | `lifetime-escape` | A reference's target outlives its use, where the compiler lost track of where the target came from | [Lifetimes and references](lifetimes-and-references.md) |
 | `unique-raw-borrow` | A raw pointer does not come from inside a `unique` allocation | [Pointers, allocation, and arenas](pointers-and-arenas.md#raw-pointers) |
 | `valid-representation` | These bits are a valid value of this type | [Unions](unions.md#unsafe-union), [floating-point scalars](floating-point-scalars.md) |
-| `exact-origin` | A member reference really came from the named container member | [Composition](composition.md#proved-tracked-and-claimed-outer-casting) |
+| `exact-origin` | A member reference or pointer really came from the named container member, or a dynamic contract lens is really on a value of the named type | [Composition](composition.md#proved-tracked-and-claimed-outer-casting), [contracts](contracts.md#without-the-check) |
 | `opaque-type` | An erased owner or observer really holds this type | [Pointers, allocation, and arenas](pointers-and-arenas.md#safe-owner-recovery) |
 | `partial-instance-access` | Code given an incomplete instance touches only members already constructed | [Construction and destruction](construction-and-destruction.md) |
 | `partial-instance-escape` | Code that receives an incomplete instance does not use it before it is complete | [Construction and destruction](construction-and-destruction.md) |
@@ -329,6 +329,17 @@ shows the more common case of passing a possibly vacant pointer to a writer.
 ```zax
 safe<exact-origin>{
   container : Container & = memberReference outer cast Container.member
+}
+```
+
+The same claim skips the run-time type check when getting the value behind a
+dynamic [contract lens](contracts.md#without-the-check) back. Without the
+claim, the cast gives an optional `Circle readonly loan & ?`:
+
+```zax
+// shape : Drawable readonly loan & dynamic
+safe<exact-origin>{
+  circle : Circle readonly loan & = shape dynamic outer cast Circle   // you vouch shape is on a Circle
 }
 ```
 
@@ -867,15 +878,21 @@ nothing, creates no access path, and does not prove liveness. Safe recovery stil
 checks ownership role, origin, and qualification authority:
 
 - owner or pointer recovery can report failure through a vacant typed pointer;
-- reference-observer recovery panics on mismatch because a reference cannot be
-  vacant; and
+- reference-observer recovery reports failure through an optional reference:
+  the observer always holds a target, but the requested type, stance, or
+  qualifiers may not match; and
 - a successful preceding `is type` test supplies the exact type fact to its
-  proven flow path.
+  proven flow path. A successful `opaque is recoverable as MyType readonly loan &`
+  test proves that recovery into that whole destination fits in type, stance,
+  and qualifiers, so a reference-observer recovery into it, or into a
+  narrower destination, is non-optional.
 
 A recovery written inside `safe<opaque-type>{...}` skips the type-witness
-check because the programmer vouches for the type. It cannot recover an erased
-interior target from allocation-root ownership, regain lost qualifications, or
-turn a nonowner into an owner. A known mismatch remains an error; a false
+check because the programmer vouches for the same fact that
+`is recoverable as` proves: recovery into the written destination fits. The
+claim cannot change which target is recovered (an opaque owner that erased an
+allocation root gives back the root, never an interior member of it), regain
+lost qualifications, or turn a nonowner into an owner. A known mismatch remains an error; a false
 claim has undefined consequences. The `is type` test counts as proof only when
 the compiler can follow it; see
 [a check counts only if the compiler can follow it](#a-check-counts-only-if-the-compiler-can-follow-it).

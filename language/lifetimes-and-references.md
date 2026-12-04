@@ -403,11 +403,15 @@ Complete forms and costs belong to
 ### Contract members
 
 A reference or borrowing pointer to a [contract](contracts.md) borrows a
-contract fulfill member inside its container, like any member reference. The
-contract member as a whole can never be copied or moved out of its container;
-its stored members follow their own stances, as members do anywhere. Because
-the reference only borrows, the container must outlive every copy of the
-reference that is passed, stored, or returned, under the ordinary rules:
+contract fulfill member inside its container. Unlike an ordinary member
+reference, it is a [contract lens](contracts.md#passing-a-contract-to-a-function): it
+points at the member but is tied to the whole value that contains the member,
+and through a `dynamic` contract lens, code that can name that value's type
+can get the whole value back with `dynamic outer cast`. The contract member as a whole can never be
+copied or moved out of its container; the contract's stored members follow
+their own stances, as members do anywhere. Because the reference or borrowing
+pointer only borrows, the container must outlive every copy of it that is
+passed, stored, or returned, under the ordinary rules:
 
 ```zax
 pick final : (result : Drawable readonly loan & dynamic)(
@@ -417,6 +421,28 @@ pick final : (result : Drawable readonly loan & dynamic)(
   return first      // a returned loan, tied to the first argument's origin
 }
 ```
+
+A contract lens is tied to the whole value that contains the contract member.
+So when the lens allows replacement, code that gets that value back with
+`dynamic outer cast` can replace the whole value, not just the contract
+member. For the
+[renewal rules](#direct-member-references-cross-a-renewal-boundary), such a
+contract lens therefore counts as a loan of the whole value that contains the
+member, not just of the member:
+
+```zax
+touch final : ()(shape : Drawable writable varying loan & dynamic, size : Float writable loan &) = {
+}
+
+myCircle varying : Circle varying
+touch(myCircle.drawing as dynamic, myCircle.radius)
+// checked like a call that passes myCircle itself with replacement permission,
+// together with a reference to its radius member: touch could replace the Circle
+// that size refers into
+```
+
+An owning contract pointer owns the whole value instead of borrowing it; see
+[owning a value through a contract](contracts.md#owning-a-value-through-a-contract).
 
 ### Optional payloads
 
