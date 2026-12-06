@@ -4329,22 +4329,21 @@ its provenance mechanism explicit:
 knownOwner final : (result : Car loan &)() =
   via engine.selectedPeer
 
-intent<redundant-outer-tracking>{
+intent<redundant-outer-check>{
   possibleOwner final : (result : Car loan & ?)() =
-    tracked via engine.selectedPeer
+    dynamic via engine.selectedPeer
 }
 ```
 
 Ordinary `via` uses selected-contract proof for the non-optional outer result.
-If the programmer deliberately preserves the optional tracked contract despite
-that proof, the complete declaration requires
-`intent<redundant-outer-tracking>`.
+If the programmer deliberately keeps the checked optional mapping despite that
+proof, the complete declaration requires `intent<redundant-outer-check>`.
 
 Without selected-contract proof, the checked and claimed forms instead remain:
 
 ```zax
 possibleOwner final : (result : Car loan & ?)() =
-  tracked via engine.selectedPeer
+  dynamic via engine.selectedPeer   // selectedPeer returns a dynamic Engine reference
 
 safe<exact-origin>{
   claimedOwner final : (result : Car loan &)() =
@@ -4352,13 +4351,18 @@ safe<exact-origin>{
 }
 ```
 
-`tracked via` selects the checked optional mapping and requires the applicable
-`outer tracked` capability. Ordinary `via` inside `safe<exact-origin>{...}` is
-the programmer's non-optional provenance claim. Compiler-private proof cannot
-require the intent acknowledgement or change either portable form. `= existing` cannot
-silently discover a mapping that needs tracked outer-result work. Complete
-redundancy and cost behavior belongs to
-[Zax composition](composition.md#deliberately-retaining-redundant-tracking).
+`dynamic via` casts the contained result outward with `dynamic outer cast`,
+and it requires that result to be a dynamic reference or pointer, which
+carries its [containment path](containment-paths.md). A reference result
+becomes an optional reference, and a pointer result becomes a same-role
+pointer that is vacant on failure. Writing ordinary `via` inside
+`safe<exact-origin>{...}` vouches for the origin, so the route returns a
+non-optional result. Even if one compiler proves the origin on its own, it
+cannot reject that claim, require `intent<redundant-outer-check>`, or change
+the result type of `dynamic via`. `= existing` never produces a route that
+needs a checked outer cast; write `dynamic via` explicitly. Complete route
+behavior belongs to
+[Zax composition](composition.md#forwarding-values-stances-and-results).
 
 Family forms make a stronger declaration. Here `Engine` supplies two `reset`
 overloads:

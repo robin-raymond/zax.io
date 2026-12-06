@@ -972,12 +972,14 @@ eligible surface:
 value via primary.value                 // data route to one stored place
 start final : ()() = via engine.start   // callable adapter to one operation
 owner final : (result : Car loan & ?)() =    // checked outer-result mapping
-  tracked via engine.selectedPeer
+  dynamic via engine.selectedPeer
 ```
 
-`tracked via` is not a general alternate routing mode. It is the explicit
-callable form for a route whose result uses tracked immediate outer casting and
-therefore remains optional.
+`dynamic via` is the explicit callable form for a route whose result is cast
+outward with a checked [`dynamic outer cast`](containment-paths.md#outer-casts),
+so a reference result becomes optional and a pointer result may be vacant. It is
+not a general routing mode; [composition](composition.md#forwarding-values-stances-and-results)
+gives the complete rules.
 
 Callable declaration forms distinguish one operation from a whole overload
 family:

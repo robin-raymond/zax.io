@@ -116,6 +116,38 @@ what happens. Revisit with the owner's teaching refresh.
 
 - **Provenance:** work item 038 cold reads, 2026-11-14.
 
+### Older passages found by the work-item 045 reviews
+
+Unchanged text near the sections 045 rewrote. Each is one concrete passage the
+reviews could not follow; none was rewritten, because it lies outside the
+promotion. Revisit with the owner's teaching refresh.
+
+- **`language/contracts.md`, "Static and dynamic dispatch" and Costs:** the
+  dispatcher in `myLedger.naming.rename("x")` is called "`Ledger`'s
+  dispatcher" although there is one per fulfill member. "Dynamic dispatch
+  makes every role use indirect" ignores the static copy reached through a
+  dispatcher in the `relabel` example.
+- **`language/contracts.md`, "Changing an owner's role":** "Moving between
+  `unique` and an owning raw pointer always works" reads as unconditional.
+- **`language/pointers-and-arenas.md` and `language/transfer-stances.md`, the
+  `install` example:** `relocate(device. as move)` follows
+  `registry.adopt(device as move)`, so vacancy is a second explanation for the
+  error that the example attributes to pinning.
+- **`language/pointers-and-arenas.md`, "What the root allows":** "root" names
+  the pointer at the start of `inner`, while "allocation root" elsewhere names
+  the allocated outer value.
+- **`language/pointers-and-arenas.md`, opaque observer recovery:** "the
+  recorded `immutable` or `final` truth" uses specification wording.
+- **`language/composition.md`, "Forwarding values, stances, and results":**
+  "orthogonal results pass through unchanged" does not say which results are
+  orthogonal.
+- **`language/pointers-and-arenas.md`, "Stances on pointed-to values":** "A
+  borrowing raw-pointer parameter, result, member, or type alias must write
+  the pointed-to value's stance" makes the declaration the actor.
+
+- **Provenance:** work item 045 comprehension and sentence-level reviews,
+  2026-12-05.
+
 ### Older passages found by the work-item 039 cold read
 
 Unchanged text near the sections 039 rewrote. Each is one concrete passage
@@ -123,10 +155,11 @@ that a cold reader could not follow; none was rewritten, because it lies
 outside the promotion. Revisit with the owner's teaching refresh.
 
 - **`language/function-invocation.md`, "Minted implementation model", the
-  composition `via` part:** "selected-contract proof", "`outer tracked`
-  capability", "thin adapter", "exact family anchor", and "data `via`" are
-  used without definition. A one-paragraph handoff to composition would serve
-  the reader better.
+  composition `via` part:** "selected-contract proof", "thin adapter", "exact
+  family anchor", and "data `via`" are used without definition. A
+  one-paragraph handoff to composition would serve the reader better. (The
+  outer-result passage was rewritten for `dynamic via` during work item 045;
+  the rest of the part was outside that change.)
 - **`language/function-invocation.md`, "Visible defaults and compatible
   implementations", opening:** "not layered under `configuredTimeout()`" and
   "a cost of the visible contract", with `callback : … = implementation`

@@ -418,6 +418,38 @@ The capacity does not force every target to use it. An unbound target remains
 unbound; a borrowed target remains borrowed; assigning a strong target into a
 weak slot establishes a weak observation rather than retaining strong ownership.
 
+A member function with a `dynamic` receiver uses its receiver's
+[containment path](containment-paths.md#receivers-that-know-their-container),
+so a binding of it may need to store that path too:
+
+- When the binding is written where the path is known, as in
+  `myCar.engine.owningCar`, the compiler builds a body that passes the path
+  itself, and plain `bound` storage is enough.
+- When the path is known only at run time, as when binding through a
+  `& dynamic` reference, the slot must be declared `bound dynamic`. It then
+  stores the path beside the receiver.
+
+```zax
+// Engine declares owningCar with a dynamic receiver;
+// engineView : Engine readonly loan & dynamic was formed elsewhere, so its path is known only at run time
+slot : (result : Car readonly loan & ?)() bound
+slot = myCar.engine.owningCar        // fine: the path Car.engine is built into the body
+slot = engineView.owningCar          // error: plain bound has no room for engineView's run-time path
+
+wideSlot : (result : Car readonly loan & ?)() bound dynamic
+wideSlot = engineView.owningCar      // fine: the slot keeps the path beside the receiver
+```
+
+`bound dynamic` combines with the receiver-lifetime words, written in that
+order: `bound dynamic unique`, `bound dynamic strong`, `bound dynamic weak`,
+and their `atomic` forms. Such a slot keeps its receiver exactly as a
+`* dynamic unique`, `* dynamic strong`, or `* dynamic weak` pointer would,
+including a receiver that is a member inside a larger allocation. A
+`bound strong` slot carries no containment path unless it is declared
+`bound dynamic strong`, so ordinary shared slots pay nothing extra. A function
+with an ordinary receiver, or a `static` receiver bound where its containment
+path is known, needs only the receiver itself in any `bound` slot.
+
 ## Lambda receivers and receiver lifetime
 
 A capturing lambda constructs one anonymous receiver containing its captures.

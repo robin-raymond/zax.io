@@ -153,13 +153,14 @@ this kind that the type's own design cannot reasonably prevent.
 
 ## Composition-derived diagnostic pressure
 
-Current [composition](../../language/composition.md) distinguishes three
-immediate outer-provenance operations. Plain `outer cast` or outer-result `via`
-requires selected-contract proof and produces a non-optional result.
-`tracked outer cast` or `tracked via` performs the checked optional operation
-through the `outer tracked` capability. Plain `outer cast` or `via` inside a
-`safe<exact-origin>{...}` claim vouches for unproved non-optional provenance.
-An `intent` acknowledgement cannot supply that claim.
+Current [containment paths](../../language/containment-paths.md#outer-casts)
+and [composition](../../language/composition.md) distinguish three
+outer-provenance operations. Plain `outer cast` or outer-result `via` requires
+selected-contract proof and produces a non-optional result.
+`dynamic outer cast` or `dynamic via` performs the checked optional operation
+using what the operand carries at run time. Plain `outer cast` or `via` inside
+a `safe<exact-origin>{...}` claim vouches for unproved non-optional
+provenance. An `intent` acknowledgement cannot supply that claim.
 
 Future safety work must formalize the initial site-specific exact-origin proof
 candidate. At one cast site, every origin that can reach the operand must be the
@@ -169,8 +170,7 @@ standalone-member acceptance can prevent that proof. Unrelated external values
 that cannot reach the site do not.
 
 When the selected contract requires and establishes that proof, plain
-`outer cast` needs neither `outer tracked` placement metadata nor a runtime
-check and produces a non-optional result. Without that proof, it is rejected
+`outer cast` needs no run-time check and produces a non-optional result. Without that proof, it is rejected
 rather than silently changing result shape or mechanism. The exact mandatory
 proof classes and algorithms remain future specification and implementation
 work.
@@ -179,32 +179,32 @@ Required source spelling must remain portable under the selected contract:
 
 - a mainline contract-required proof requires the plain unmarked form and makes
   a redundant `safe<exact-origin>` claim a hard error; deliberately retaining
-  tracked optional semantics requires `intent<redundant-outer-tracking>`;
+  checked optional semantics requires `intent<redundant-outer-check>`;
 - without contract-required proof, plain `outer cast` alone is unavailable;
-  checked optional behavior requires `tracked outer cast`, while the unchecked
+  checked optional behavior requires `dynamic outer cast`, while the unchecked
   non-optional form still requires the `safe<exact-origin>` claim even when
   one compiler privately proves it;
 - a stronger compiler or shared extension may make that proof canonical only
   when source explicitly selects the extension contract; and
-- a proved-false plain or claimed cast is invalid, while the checked tracked
-  operation produces absence.
+- a proved-false plain or claimed cast is invalid, while the checked operation
+  produces absence.
 
 Private stronger analysis may report that it can verify a claim, but cannot
-silently change mainline source validity, require a redundant-tracking intent
-acknowledgement, or change the optional result shape of a tracked operation.
+silently change mainline source validity, require a redundant-check intent
+acknowledgement, or change the optional result shape of a checked operation.
 The same matrix applies to outer-result provenance through ordinary,
-`tracked`, and claimed `via`.
+`dynamic`, and claimed `via`.
 
 The intent category acknowledges the selected-contract-proved redundancy and
-the optional tracked contract; it grants no provenance and does not force a
-physical metadata read. Future proof formalization must apply it at the portable
+the optional checked result; it grants no provenance and does not force the
+check to run. Future proof formalization must apply it at the portable
 source contract boundary rather than making it compiler-cleverness-dependent.
 
 Future safety and diagnostic work may decide whether deliberately choosing a
-claimed form when an available `tracked outer cast` could express the same
+claimed form when an available `dynamic outer cast` could express the same
 operation should require a dedicated intent acknowledgement or advisory
 diagnostic. That future policy must not make intent authorize provenance,
-change the tracked form's optional result, or turn a known-false relationship
+change the checked form's optional result, or turn a known-false relationship
 into a valid claim.
 
 Future callable preconditions and postconditions add proof pressure:

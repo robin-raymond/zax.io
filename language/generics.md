@@ -1012,6 +1012,31 @@ everywhere the type is visible;
 [generic code over many values](contracts.md#generic-code-over-many-values)
 explains the rule and how the body passes a value on as the contract.
 
+A type parameter can also be instantiated with a contract itself, when a
+caller passes a contract reference (a
+[contract lens](contracts.md#passing-a-contract-to-a-function)) where the
+generic takes a reference to the type parameter. In that instantiation, the reference is a contract lens whose
+dispatch the generic's caller chose. One generic body serves both kinds of
+instantiation, so it follows the rules for a
+[parameter that lets the caller choose](contracts.md#passing-a-parameter-on):
+
+```zax
+// `is fulfilled` is an illustrative spelling, as in contracts;
+// every Target this generic is used with has an optional role notify
+ring$ final : (Target : type)()(target : Target readonly loan &) = {
+  if target.notify is fulfilled { }   // decided while compiling for a concrete type,
+                                      // checked at run time for a contract passed as dynamic
+  sendAlert(target as dispatched)     // sendAlert takes a Notifying readonly loan & that lets the caller choose:
+                                      // static for a concrete type; as the caller chose for a contract
+  if compile target.notify is fulfilled { }
+  // error in any instantiation where the answer is not known while compiling
+}
+```
+
+`as dispatched` and `if ... is fulfilled` work in every instantiation;
+`if compile ... is fulfilled` works only in instantiations that know their
+concrete type.
+
 ### Every element of a pack
 
 A short-form constraint also works on a

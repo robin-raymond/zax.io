@@ -7,7 +7,7 @@
 | Applies To | Mechanics deferred by current lifetime and pointer design |
 | Owns | Preservation of unresolved arena interfaces, custom control-block implementation, unsafe interior ownership, pointer provenance, raw-memory byte views, allocator and control-block metadata queries, managed-pointer and `OpaqueOwner` layout, pointer-layer presence mechanics, cycle-tracing algorithms, recovery implementation, prompt-disposition generic pressure, and thread-affine release |
 | Does Not Own | Current reference lifetime, pointer ownership semantics, `unsafe cast` and pointer/integer conversion ([conversions and casts](../../language/casting.md)), or the programmer-facing Nothing-instance model |
-| Source / Provenance | Former raw lifetime input; legacy `pointers.md`, `memory-allocation.md`, `custom-allocators.md`, `strong-weak.md`, and `handle-hint.md`; legacy `basics.md` pointer operator list; work items `014`, `015`, `031`, and `041` (opaque recovery revalidation) |
+| Source / Provenance | Former raw lifetime input; legacy `pointers.md`, `memory-allocation.md`, `custom-allocators.md`, `strong-weak.md`, and `handle-hint.md`; legacy `basics.md` pointer operator list; work items `014`, `015`, `031`, `041` (opaque recovery revalidation), and `045` (dynamic pointer layouts, detached-block location, and opaque facilities as erased-type pointers) |
 
 ## Current constraints
 
@@ -36,7 +36,9 @@ Future work must preserve:
 - weak probing without acquisition;
 - weak-to-strong `copy`;
 - `inner` over direct member paths, and role-preserving `outer cast`;
-- no interior-to-blockless-`unique` conversion; and
+- no interior-to-blockless-`unique` conversion for a pointer that is not
+  dynamic, while a dynamic `unique` or owning raw pointer may point inside an
+  allocation through its containment path; and
 - vacancy-preserving `unsafe cast` that changes only the pointee type.
 
 ## Custom shareability implementation
@@ -103,6 +105,59 @@ Blockless `unique` stays a single address.
 Future work must define the physical layout. `OpaqueOwner` may need more storage
 than a root-only owner; that is acceptable if no better representation is found.
 Activate when pointer representation, ABI, or opaque-owner storage is designed.
+
+### Dynamic pointer layouts
+
+A pointer whose dispatch is `dynamic` also carries a
+[containment path](../../language/containment-paths.md). The compiler and
+target choose its representation; the choice is predictable, documented, the
+same throughout one compilation, and never undefined behavior. Layouts
+considered for a `Drawable loan * dynamic strong`:
+
+- three words: address, control block, and containment path;
+- two words: address and containment path, with the control block found
+  from the allocation root;
+- a control-block slot: the pointer points to a per-target entry inside the
+  control block, which holds the containment path and leads back to the block.
+
+The two-word layout cannot find a **detached** control block unless the
+allocation record can locate it:
+
+```zax
+// Current design
+owner : MyValue * unique = @                         // no control block anywhere
+prepared : MyValue * unique shareable =
+  @!{ controlArena: myControlArena } owner as last   // the block is allocated elsewhere, afterwards
+```
+
+Nothing at the root points to that block, so a future arena and control-block
+interface that does not let a compiler find a detached block from the root
+rules out the two-word layout for such allocations. That is an interface
+constraint, not a language requirement.
+
+A source-level hint that selects a representation without changing meaning
+was raised and not designed:
+
+```zax
+// Illustrative only; no such hint exists
+view : Engine readonly loan * dynamic [<layout=wide>] = myCar.engine as dynamic
+```
+
+Activate when the arena and control-block interfaces are designed, when a
+measured cost needs a layout choice, or when an ABI for dynamic pointers is
+designed.
+
+### Opaque facilities as pointers with an erased type
+
+`OpaqueOwner`, `OpaqueObserver`, and `OpaqueReferenceObserver` can be explained
+as pointers whose pointed-to type is erased and which carry a type-and-stance
+record, in the way a dynamic pointer carries a containment path. Their
+spelling and behavior are unchanged; an empty contract was considered as a
+replacement and rejected, because it works only for types that opt in and its
+pointed-to value is always `loan`.
+
+Activate with any review of type-erased ownership, together with the
+revalidation below.
 
 ## Revalidating opaque owner recovery
 
@@ -184,7 +239,10 @@ responsibility. Because the target is always the root, the root allocation could
 record basic destructor information for the constructed type, so that a retyped
 blockless `unique` still disposes the real type. Future work must decide whether
 that record exists and therefore which type a retyped blockless `unique`
-destroys. This joins the open question below of how a blockless `unique`
+destroys. A dynamic `unique` may point inside its allocation and finds the
+root through its containment path, so every `unsafe cast` on a dynamic owner
+is currently an error; any design for retyping owners must say whether that
+stays so. This joins the open question below of how a blockless `unique`
 retains its object arena, disposition, destructor, size, and alignment.
 
 ## Allocator and control-block queries
@@ -435,6 +493,32 @@ wrong. Possible tightenings include a contract that requires every container
 to allow transfer, or a dispatcher entry that records whether the original
 type allows it. Thread work must decide which, and must not assume the
 compiler already checks contract owners.
+
+A dynamic `unique` or owning raw pointer to an ordinary type that points
+inside an allocation hides the allocation's type in the same way: the pointer
+names only its target's type. Current
+[pointers and arenas](../../language/pointers-and-arenas.md#owners-that-point-inside-an-allocation)
+applies the same rule, making the program responsible:
+
+```zax
+// Current design
+consume final : ()(engine : Engine move * dynamic unique) = {
+  worker.submit(engine as move)   // the whole Vehicle moves to another thread; its thread rules are not visible here
+}
+```
+
+The current rule, programmer responsibility, was kept deliberately until
+thread design takes this up. It is a design pressure, not a settled answer.
+Thread design may reverse it, for these owners and for contract owners alike.
+Options raised:
+
+- forbid handing a dynamic interior owner to another thread until it is cast
+  outward to its root, so that the compiler sees the whole allocation's type;
+- record whether the root type may cross threads in the containment-path data
+  when the owner is formed, and check that record at the transfer.
+
+Whatever thread design chooses should cover both kinds of owner, and should
+update the rule in pointers and arenas and in contracts together.
 
 ## Arrays and relocated elements
 

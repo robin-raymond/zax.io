@@ -6,7 +6,7 @@
 | Audience | Human developers writing one function that works with many types, and type authors deciding how their types take part |
 | Applies To | `contract` declarations; fulfill members; static and dynamic dispatch; passing a contract to a function; owning a value through a contract; getting the concrete type back; `satisfies` for generics; contracts inside contracts; not a formal grammar, ABI, or compiler mapping |
 | Implementation State | Not established by this repository |
-| Owns | The contract mental model; the difference between a contract and a type with roles; `_` and roles in a contract's own functions; contract fulfill members and their dispatch; static and dynamic dispatch and their costs; what a dispatcher can hold; construction rules for contract members; contract references and pointers, contract lenses, `as static` and `as dynamic`, member selection, and restricting a parameter's dispatch; owning contract pointers, how they are formed, their vacant form, and changes between owner kinds; `dynamic outer cast` and the qualifiers a recovered value keeps; callable values with contract parameters; optional and relaxed roles in contracts and the `is fulfilled` test; contract roles whose type is a contract; visibility of contract members; which members count for `satisfies`; contracts inside contracts; generics inside a contract; what a contract can never be |
+| Owns | The contract mental model; the difference between a contract and a type with roles; `_` and roles in a contract's own functions; contract fulfill members and their dispatch; static and dynamic dispatch and their costs; what a dispatcher can hold; construction rules for contract members; contract references and pointers, contract lenses, `as static`, `as dynamic`, and `as dispatched`, member selection, restricting a parameter's dispatch, and the `is static` and `is dynamic` queries; owning contract pointers, how they are formed, their vacant form, and changes between owner kinds; `dynamic outer cast` and the qualifiers a recovered value keeps; callable values with contract parameters; optional and relaxed roles in contracts and the `is fulfilled` test; contract roles whose type is a contract; visibility of contract members; which members count for `satisfies`; contracts inside contracts; generics inside a contract; what a contract can never be |
 | Does Not Own | Roles on types, the short and long `fulfill` forms, and routed fulfillment ([composition](composition.md#abstract-roles-and-explicit-fulfillment)); constraint and ranking rules in general ([generics](generics.md#constraints)); hook points and partials ([partials](partials.md)); the order of declaration words ([qualifiers](qualifiers.md#canonical-ordering)); reference origins ([lifetimes and references](lifetimes-and-references.md)) |
 | Source / Provenance | Maintainer direction for contracts and explicitly chosen dispatch, reconciled with current composition, generics, partials, and invocation design |
 
@@ -284,6 +284,15 @@ you call through a dynamic contract reference, described in
 [passing a contract to a function](#passing-a-contract-to-a-function), the
 reference holds the dispatcher as well as the address.
 
+The words `static` and `dynamic` are a reference's **dispatch** wherever they
+are written: they say whether what the reference needs beyond its address is
+built into each compiled copy or carried at run time. For a contract
+reference, that is how to reach the container's fulfillments. A reference or
+pointer to an ordinary type can have a dispatch too, and for it the dispatch
+decides how its containment path is known, as
+[containment paths](containment-paths.md#dispatch-on-references-and-pointers)
+explains.
+
 The two choices stay separate. When code holding a dynamic reference to a
 `static` fulfill member calls one of the contract's functions, the dispatcher
 leads to that container's static copy of the function, and inside that copy
@@ -478,6 +487,11 @@ onPaint : ()(shape : Drawable readonly loan & dynamic) = paint      // fine
 onDraw : ()(shape : Drawable readonly loan & dynamic) = drawOne     // error: drawOne's shape parameter is not declared & dynamic
 ```
 
+The same rule applies to a `& static` or `* static` parameter to an ordinary
+type, which builds a copy of the function for each containment path, as
+[containment paths](containment-paths.md#static-dispatch-for-ordinary-types)
+explains.
+
 For the same reason, you cannot store a function whose parameter lets the
 caller choose as a value for one concrete type:
 
@@ -490,16 +504,18 @@ Instead, write a small function that takes a `Circle` and calls
 
 ### Passing a parameter on
 
-A parameter that lets the caller choose can be passed on only with
-`as dynamic`. The compiler checks the function's body once, so that one body
-must also work when the function was called with `as dynamic`, and in that
-case the concrete type is unknown. A `& static` parameter can be passed on
-either way, because the compiler builds that function separately for each
-concrete type:
+When a function's contract parameter lets the caller choose the dispatch, the
+compiler checks the function body once, and that body must also work when a
+caller writes `as dynamic`, where the concrete type is unknown. So such a
+parameter cannot be passed on with `as static`, except inside a branch that
+`if compile shape is static` (shown below) builds only into static copies. It
+can be passed on with `as dynamic`, or with `as dispatched`, which passes on
+whichever dispatch the caller chose:
 
 ```zax
 drawTwice final : ()(shape : Drawable readonly loan &) = {
-  drawOne(shape as dynamic)      // fine
+  drawOne(shape as dispatched)   // static copies pass as static; the shared copy passes as dynamic
+  drawOne(shape as dynamic)      // fine, but static copies now call drawOne's shared copy
   drawOne(shape as static)       // error: shape's concrete type is unknown when drawTwice is called with as dynamic
 }
 
@@ -509,8 +525,42 @@ measureTwice final : ()(shape : Drawable readonly loan & static) = {
 }
 ```
 
-A `& dynamic` parameter, like one that lets the caller choose, can be passed
-on only with `as dynamic`.
+`as dispatched` passes on the dispatch your caller chose, static or dynamic.
+It never forces dynamic dispatch. A `& dynamic` parameter can be passed on
+only with `as dynamic`.
+
+Each compiled body knows which dispatch it was built for, including the shared
+copy. `if compile shape is static` and `if compile shape is dynamic` ask that
+question, so a branch can use forms that need the concrete type:
+
+```zax
+drawCircleFast final : ()(shape : Drawable readonly loan &) = {
+  if compile shape is static {
+    // built only into static copies: the concrete type is known here
+    drawOne(shape as static)       // fine in this branch
+    if compile shape is recoverable as Circle readonly loan & {
+      circle : Circle readonly loan & = shape outer cast Circle   // proved in this copy
+    }
+  } else {
+    // the shared copy: run-time forms only
+  }
+}
+```
+
+[Getting the concrete type back](#getting-the-concrete-type-back) explains
+`is recoverable as` and the outer cast.
+
+`is static` and `is dynamic` are allowed only with `if compile`, because the
+compiler knows which dispatch it is building each body for, including the
+shared copy. `as dispatched` concerns contract dispatch only: it is not
+written on a `& static` or `& dynamic` parameter, and a reference to an
+ordinary type never takes it. A generic's body follows the same rules as a parameter that lets
+the caller choose, because a type parameter may be a contract whose dispatch
+the caller chose. Inside a generic, `as dispatched` passes on the dispatch
+the value has in each instantiation. For a parameter with no dispatch written,
+that is static in an instantiation for a concrete type, and whatever the
+caller chose in one for a contract. A generic parameter declared `& static` or
+`& dynamic` is passed on with that word, as for any such parameter.
 
 ### Other contract references
 
@@ -671,40 +721,47 @@ place to name a member. Writing `as dynamic` first works both with a member name
 and without one.
 
 The path starts at a pointer. It may continue through
-[nested contract members](#owners-and-contract-lenses-on-nested-contracts), and,
-when the result has a control block, through other direct resident members,
-as an [`inner`](pointers-and-arenas.md#inner-takes-a-path) path does. It
-cannot cross another pointer, an optional payload, a variant alternative, or
-an array element, because the dispatcher records a fixed position.
+[nested contract members](#owners-and-contract-lenses-on-nested-contracts)
+without anything more. It cannot cross another pointer, an optional payload, a
+variant alternative, or an array element, because the dispatcher records a
+fixed position.
 
-A blockless `unique` pointer or an owning raw pointer has no control block to
-record where an enclosing allocation starts. Its dispatcher can find the start
-of the original value, but not the start of a larger allocation around that
-value. So for these two kinds of owner, the source pointer must point at the
-original value itself, which must be the allocation root (the place one
-allocation created):
+When the path also goes through an ordinary member, write
+[`inner`](pointers-and-arenas.md#inner-takes-a-path) at the start of the
+path. Without
+`inner`, `myScene.circle` would name the `circle` member itself, and `as last`
+would move it out of the `Scene`. With `inner`, the owner keeps ownership of
+the whole allocation and points through the member. It also records the
+[containment path](containment-paths.md) from the allocation root down to the
+original value, so even a blockless `unique` or an owning raw contract owner,
+which has no control block, can destroy and free the whole allocation:
 
 ```zax
 myScene : Scene * unique = @          // Scene has a member circle : Circle
-fourth : Drawable loan * dynamic unique = myScene.circle.drawing as dynamic as last
-// error: the allocation is the Scene, but the dispatcher can only destroy and free a Circle
+fourth : Drawable loan * dynamic unique = inner myScene.circle.drawing as dynamic as last
+// fourth owns the whole Scene (the allocation root); its original value is the Circle,
+// and it points at that Circle's Drawable member; myScene is vacant
+
+otherScene : Scene * unique = @
+wrong : Drawable loan * dynamic unique = otherScene.circle.drawing as dynamic as last
+// error: the path goes through the ordinary member circle; write inner
 ```
 
 A contract pointer with a control block (`unique shareable`, `strong`, or
-`weak`) has no such limit, because its control block already destroys and
-frees the whole allocation. Form a `strong` or `weak` contract pointer into a
+`weak`) shares that block. Form a `strong` or `weak` contract pointer into a
 shared allocation with `inner`, as for any
 [interior pointer](pointers-and-arenas.md#interior-pointers):
 
 ```zax
-sharedScene : Scene * strong = @
+sharedScene : Scene final * strong = @   // this Scene's place can never be replaced
 fifth : Drawable loan * dynamic strong = inner sharedScene.circle.drawing as dynamic
 // shares sharedScene's control block; releasing the last owner destroys and frees the whole Scene
 ```
 
-`fifth` is an interior pointer. If the `Scene` is later replaced in place,
-`fifth` reaches the new `Circle` in the same place, so when the `Scene` can be
-replaced, forming `fifth` needs `intent<inner-pointer-tracks-replacement>`, as
+`fifth` is an interior pointer. This `Scene`'s place is `final`, so it can
+never be replaced. Had it been replaceable, `fifth` would reach the new
+`Circle` in the same place after a replacement, and forming `fifth` would need
+`intent<inner-pointer-tracks-replacement>`, as
 [when the container can be replaced](pointers-and-arenas.md#when-the-container-can-be-replaced)
 explains.
 
@@ -846,17 +903,20 @@ acquired : Drawable loan * dynamic strong = observer   // vacant if every strong
 ```
 
 Converting a `strong` contract pointer back to a blockless `unique` or an
-owning raw pointer succeeds only when the source is the only `strong` owner,
-no `weak` pointer remains, and the original value is the allocation root.
-Otherwise the destination is vacant. On a contract pointer,
-`is allocation root` asks whether the original value is the allocation root:
+owning raw pointer succeeds only when the source is the only `strong` owner and
+no `weak` pointer remains. Otherwise the destination is vacant. The original
+value does not have to be the allocation root: a contract owner formed through
+an ordinary member with `inner` records the containment path from the root, so
+the blockless owner can still free the whole allocation.
 
 ```zax
-if acquired is allocation root {
-  sole : Drawable loan * dynamic unique = acquired as last
-  // still vacant if another strong owner or a weak pointer remains
-}
+sole : Drawable loan * dynamic unique = acquired as last
+// vacant if another strong owner or a weak pointer remains
 ```
+
+On a contract pointer, `is allocation root` asks whether the original value
+is the allocation root: true for a `Circle` allocated on its own, false for a
+`Circle` stored as a member of an allocated `Scene`.
 
 Zax never converts between a contract owner and a typed owner implicitly: you
 form a contract owner explicitly, and you get a typed owner back with
@@ -907,15 +967,33 @@ measureAgain final : ()(shape : Drawable readonly loan & static) = {
 }
 ```
 
-When code needs to act on the concrete type, write a
+In code built separately for each concrete type, test with
+`if compile ... is recoverable as` instead. Each copy decides the test while
+compiling, and inside the branch that remains, a plain `outer cast` naming the
+type is proved:
+
+```zax
+measureOnce final : ()(shape : Drawable readonly loan & static) = {
+  if compile shape is recoverable as Circle readonly loan & {
+    circle : Circle readonly loan & = shape outer cast Circle   // proved in this copy
+  }
+}
+```
+
+When code needs to act on the concrete type throughout, write a
 [generic](#generic-code-over-many-values) instead: inside a generic, the
 concrete type is a type parameter.
 
-This cast is not the [outer cast](composition.md#outer-casting-to-an-immediate-container)
-of composition. Composition's outer cast starts from a reference or pointer
-to an ordinary member, goes to its immediate container, and names an exact
-member path. `dynamic outer cast` names a type, and may go back across
+`dynamic outer cast` is one of the outer-cast forms taught in
+[containment paths](containment-paths.md#outer-casts). On a contract lens it
+names the original type and may go back across
 [several contract members at once](#owners-and-contract-lenses-on-nested-contracts).
+When the selected language contract (the analysis rules every compiler must
+apply, unrelated to a Zax `contract` declaration) proves which type lies
+behind a lens, the plain form `shape outer cast Circle` gives a non-optional
+result. Keeping `dynamic outer cast` there needs
+`intent<redundant-outer-check>`, and a `safe<exact-origin>` claim around
+either form is a redundant-claim error.
 
 ### Taking ownership back
 
@@ -1093,17 +1171,18 @@ Notifying :: contract {
 }
 ```
 
-- `if ... is fulfilled` works in any code. When the compiler knows the
-  container's type, it decides the test at compile time and removes the branch
-  that cannot run. In code shared under dynamic dispatch, the dispatcher
-  records whether the container fulfilled the role, and the test checks that
-  record at run time. That check is one of the costs of dynamic dispatch.
-- `if compile ... is fulfilled` asks for a compile-time answer, so the compiler
-  allows that form only where the concrete type is known: on a value of a
-  known type, in a function with a `& static` parameter, and in a generic. A
-  contract's own functions cannot use it, because a container may fulfill the
-  contract with dynamic dispatch; they write `if ... is fulfilled`, which the
-  compiler still decides at compile time in a static copy.
+- `if ... is fulfilled` is for code that may need a run-time answer: a
+  contract's own functions, a parameter that lets the caller choose, a
+  `& dynamic` parameter, and a generic's body, whose type parameter may be a
+  contract. In a static copy, the compiler decides the test while compiling and
+  removes the branch that cannot run. In code shared under dynamic dispatch,
+  the dispatcher records whether the container fulfilled the role, and the test
+  checks that record at run time. That check is one of the costs of dynamic
+  dispatch.
+- `if compile ... is fulfilled` is for code that knows its concrete type: a
+  value of a known type, and a `& static` parameter. There, plain
+  `if ... is fulfilled` is an error, because the answer is always known while
+  compiling and a plain `if` would suggest a run-time test.
 
 ```zax
 Inbox :: type {
@@ -1116,7 +1195,11 @@ Outbox :: type {
 
 notifyNow final : ()(target : Notifying readonly loan & static) = {
   if compile target.notify is fulfilled { }   // fine: each copy knows its concrete type
+  if target.notify is fulfilled { }           // error: target is static; write if compile
 }
+
+myInbox : Inbox
+if myInbox.alerts.notify is fulfilled { }     // error: Inbox is known here; write if compile
 
 notifyLater final : ()(target : Notifying readonly loan & dynamic) = {
   if compile target.notify is fulfilled { }   // error: the concrete type is not known here
@@ -1450,16 +1533,15 @@ stored data as a complete type such as `LabelRecord`, under the
 [compatibility posture](structural-shapes-and-compatibility.md#compatibility-posture)
 that the container's author wrote.
 
-Composition's [`outer cast`](composition.md#outer-casting-to-an-immediate-container)
-and `tracked outer cast` do not accept a contract lens, whether its dispatch
-is static or dynamic: they start from a reference or pointer to an ordinary
-member and name a member path. To get a contract lens's original value back, use
-[`dynamic outer cast`](#getting-the-concrete-type-back):
+An outer cast on a contract lens always names the original type, never a
+member path, because the lens is tied to its whole original value. Use
+[`dynamic outer cast`](#getting-the-concrete-type-back), or plain `outer cast`
+where the selected language contract proves the original type:
 
 ```zax
 recover final : ()(shape : Drawable readonly loan & dynamic) = {
-  circle : Circle readonly loan & = shape outer cast Circle.drawing          // error: outer cast does not accept a contract lens
-  again : Circle readonly loan & ? = shape dynamic outer cast Circle         // fine
+  wrong : Circle readonly loan & ? = shape dynamic outer cast Circle.drawing   // error: name the original type, not a member path
+  again : Circle readonly loan & ? = shape dynamic outer cast Circle           // fine
 }
 ```
 
@@ -1471,6 +1553,7 @@ recover final : ()(shape : Drawable readonly loan & dynamic) = {
 | A `dynamic` fulfill member | An indirect call or read on each use of a role in the contract's functions, and a run-time check for each `if ... is fulfilled` test; no added storage |
 | `as static` | A separate copy of the called function for each concrete type and fulfill member passed |
 | `as dynamic` | A reference or pointer that holds a dispatcher and takes more space than an ordinary reference or pointer, an indirect call or read on each use of a role, and a run-time check for each `if ... is fulfilled` test |
+| `as dispatched` | Whatever the caller's own choice costs: `as static` in a static copy, `as dynamic` in the shared copy |
 | A callable value bound to a `dynamic` member's function | A callable value that also holds the dispatcher |
 | An owning contract pointer | The same as the matching typed owner, plus the dispatcher it holds; a control block only for the ownership roles that have one |
 | `dynamic outer cast` | One run-time comparison through the dispatcher; none inside a `safe<exact-origin>` claim |
@@ -1496,12 +1579,19 @@ Required contract diagnostics include:
 - a role used in a contract's `+++` or `---`;
 - a contract's callable role fulfilled by a `varying` declaration;
 - a call or read of an optional role outside an `is fulfilled` test;
-- `if compile ... is fulfilled` where the concrete type is not known;
+- `if compile ... is fulfilled` where the concrete type is not known, and a
+  plain `if ... is fulfilled` where code knows its concrete type (a `& static`
+  parameter or a value of a known type);
+- `if compile x is static` or `if compile x is dynamic` on anything other than
+  a parameter that lets the caller choose or a value of a generic's type
+  parameter, or either query without `if compile`;
 - a relaxed role called through a dynamic reference or pointer, or through a
   parameter that lets the caller choose;
 - a container that does not supply a qualified version of a relaxed role that
   the contract's functions use, naming the use;
-- a call that passes a contract without `as static` or `as dynamic`;
+- a call that passes a contract without `as static`, `as dynamic`, or
+  `as dispatched`, and `as dispatched` on anything other than a parameter that
+  lets the caller choose or a value of a generic's type parameter;
 - a shorthand that finds no fulfill member that counts toward `satisfies`, or
   more than one, naming each candidate;
 - `as static` on a parameter that lets the caller choose or on a dynamic
@@ -1522,17 +1612,17 @@ Required contract diagnostics include:
   some constructor leaves without one, since it has no source to take a
   dispatcher from;
 - `@` given to an owning contract pointer;
-- a blockless `unique` or owning raw contract pointer formed through an
-  ordinary member, so that its original value is not the allocation being
-  transferred;
+- a path that forms a contract owner through an ordinary member without
+  `inner`;
 - a path for forming a contract lens that crosses a further pointer, an
   optional payload, a variant alternative, or an array element;
 - `dynamic outer cast` on a static contract lens or naming a contract instead
   of a type, and a recovered value that drops `loan` or widens a qualifier;
 - a routed fulfillment of a contract role whose dispatch differs from the outer
   fulfill member's;
-- a contract as a compatibility target or an `unsafe cast` target, and a
-  contract lens as the operand of `outer cast` or `tracked outer cast`; and
+- a contract as a compatibility target or an `unsafe cast` target, and an
+  outer cast on a contract lens that names a member path instead of the
+  original type; and
 - for a failed `satisfies`, the reason: no fulfill member, more than one, or
   only members that do not count because they are private or added by a
   partial.
@@ -1567,8 +1657,6 @@ specification, ABI, or compiler lowering. It does not establish:
 - the layout of a dispatcher or of a dynamic reference;
 - any ABI for contracts, including how a check in `dynamic outer cast` treats
   copies of one dispatcher in separately linked code;
-- getting the concrete type back from a static contract lens;
-- a test that asks a contract lens's original type without casting;
 - a shorter spelling for a vacant contract pointer than forming one from a
   vacant typed pointer;
 - what an `OpaqueOwner` records, besides the interior target, when it erases

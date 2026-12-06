@@ -544,12 +544,37 @@ On the type-use side, read outward from the base type:
 7. then the independently qualified outer layer, when another layer follows,
    with its own pointer kind words, qualifiers, and stance; an array layer is
    written as its dimensions, then any storage clause, then its qualifiers,
-   then its stance. On a reference or pointer to a contract, the programmer
-   writes the dispatch, `static` or `dynamic`, right after `&` or `*`, as in
-   `Drawable readonly loan & dynamic`; a function parameter may leave it out to
-   let callers choose. The dispatch is the only word a reference layer carries,
-   and on a pointer it comes first after `*`;
+   then its stance. The dispatch, `static` or `dynamic`, comes right after `&`
+   or `*`, as in `Drawable readonly loan & dynamic` or
+   `Engine readonly loan & dynamic`. On a reference or pointer to a contract,
+   you must write the dispatch, except that you may leave it out on a borrowing
+   contract parameter to let callers choose; on an owning contract pointer you
+   always write `dynamic`. On a reference or pointer to an ordinary type,
+   leaving the dispatch out means it holds only the address and uses no
+   [containment path](containment-paths.md#dispatch-on-references-and-pointers),
+   neither per copy nor carried.
+   The dispatch is the only word a reference layer carries, and on a pointer it
+   comes first after `*`, before the ownership role or pointer stance, as in
+   `Engine * dynamic strong` or `Engine * dynamic last`;
 8. for a by-value parameter or result, `via` after the stance.
+
+After a function's parameter list, the words describing the receiver and how
+a binding stores it come in this order:
+
+1. `bound` or `unbound`;
+2. the access qualifiers and stance of `_`;
+3. the receiver's dispatch, `static` or `dynamic`;
+4. a receiver-lifetime role: `unique`, `strong`, or `weak`;
+5. `atomic`.
+
+```zax
+owningCar final : (result : Car readonly loan & ?)() bound readonly dynamic = { }
+wideSlot : (result : Car readonly loan & ?)() bound readonly dynamic strong atomic
+```
+
+This mirrors a pointer type such as `Drawable readonly loan * dynamic strong atomic`:
+the words describing the value come first, then the dispatch, then the
+ownership role.
 
 The markers are spaced differently. `?` attaches to the name, qualifier, or
 stance word before it, and is spaced only after other punctuation, as in

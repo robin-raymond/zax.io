@@ -6,7 +6,7 @@
 | Audience | Human developers defining, converting, routing, or inspecting structurally related values |
 | Applies To | Programmer-facing structural shape, compatible binary recasting, anchored regions, decomposition, recomposition, and transformation; not a formal grammar or specification |
 | Implementation State | Not established by this repository |
-| Owns | Type identity versus shape; direct and flattened stored shape; compatibility postures and type-alias posture overlays; source anchors; safe structural conversion; coercive structural conversion; structural applications of `unsafe cast`; same-storage compatible views; `>-` (including name binding without moving the cursor), `-<`, `-<>-`, exact `reshape` aliases, reshape forwarding, callable reshape as a relabel (stage, callable, and invocation forms), `[N]` positional source paths on callable surfaces, and callable exceptional-outcome reshape; composition data-path participation; scalar-format and anonymous-report integration; structural costs, diagnostics, and source stability |
+| Owns | Type identity versus shape; direct and flattened stored shape; compatibility postures and type-alias posture overlays; source anchors; safe structural conversion; coercive structural conversion; structural applications of `unsafe cast`; same-storage compatible views; dynamic pointers as structural leaves; `>-` (including name binding without moving the cursor), `-<`, `-<>-`, exact `reshape` aliases, reshape forwarding, callable reshape as a relabel (stage, callable, and invocation forms), `[N]` positional source paths on callable surfaces, and callable exceptional-outcome reshape; composition data-path participation; scalar-format and anonymous-report integration; structural costs, diagnostics, and source stability |
 | Does Not Own | The rule by which results and members find parameters, including incidental labels ([function invocation](function-invocation.md#how-forwarded-results-find-their-parameters)); composition and chaining ([lambdas and callable composition](lambdas-and-callable-composition.md)); complete exceptional result handling and forwarding ([exceptional result flow](except.md)); complete generic constraints, reflection APIs, pointer provenance, scalar-family meaning ([integers](integers.md), [fixed-point scalars](fixed-point-scalars.md), [floating-point scalars](floating-point-scalars.md)), partial behavior ([partials](partials.md)), ABI/FFI contracts, complete `unsafe cast` behavior and general casting ([conversions and casts](casting.md)), or compiler lowering |
 
 ## Start with distinct identities
@@ -179,7 +179,7 @@ They may have the same flattened leaf shape and layout: three consecutive
 `Integer` leaves named `x`, `y`, and `z`.
 
 Flattening never descends through a pointer, reference, optional, union,
-variant, tracking component, or another semantic-indirection boundary. Such a
+variant, or another semantic-indirection boundary. Such a
 value can participate as one atomic leaf when its complete type and
 qualifications match.
 
@@ -682,8 +682,7 @@ A view without an anchor may retain the complete outer place's
 
 - equal complete extent and alignment;
 - corresponding resident-lifetime partitions;
-- equal complete qualifications;
-- compatible tracking components; and
+- equal complete qualifications; and
 - compatible construction, replacement, and destruction obligations.
 
 Two simple structurally generated record types can satisfy those conditions and
@@ -725,33 +724,31 @@ A caller who chooses a different anchor does not get that guarantee. See
 [members](transfer-stances.md#members) for the
 general rule.
 
-## `outer tracked` participates in structure
+## Dynamic pointers and containment paths
 
-`outer tracked` contributes a hidden root structural component with placement
-and lifecycle meaning. The language does not promise that it is a pointer or
-one particular metadata block.
+A pointer or reference to an ordinary type whose dispatch is `dynamic`
+carries a [containment path](containment-paths.md) beside its address. As a
+stored member, it is one indivisible structural leaf: flattening never enters
+it, and it matches only another dynamic pointer or reference of the same kind,
+ownership role, and pointed-to type. It never matches a plain pointer or reference merely because
+the addresses agree.
 
-Safe compatibility requires:
+A containment path describes where a value of the pointed-to type sits. A view
+or conversion to another pointed-to type therefore gives a result with no
+containment path:
 
-- a tracked destination to find a compatible tracking component at its relative
-  root;
-- aligned tracking components with the same metadata contract to compare as
-  compatible even when their outer identities differ;
-- a tracking component never to match ordinary data merely because byte size
-  agrees; and
-- flattening never to enter the component's internal representation.
+```zax
+view : Engine readonly loan & dynamic = myCar.engine as dynamic   // EngineView is compatible with Engine
 
-A same-storage compatible reference shares the source resident's tracking state.
-A destination copy instead repairs or regenerates tracking for its new
-placement.
+asView : EngineView readonly loan & = view as shape EngineView readonly loan &
+// fine: view carries a containment path; asView is a same-storage view without one
 
-An anchor can begin at the first visible member after an outer tracking
-component when the destination is untracked. If an anchored region contains a
-nested tracking component, the destination must expect a compatible component
-at the same relative position.
+asDynamicView : EngineView readonly loan & dynamic = view as shape EngineView readonly loan & dynamic
+// error: the containment path describes an Engine, not an EngineView
+```
 
-Recasting does not make an incorrect outer relationship succeed. Tracked
-operations still test their requested physical placement normally.
+Values carry no hidden record of where they are stored, so a compatible view
+or a copy never needs to share or update container information.
 
 ## Coercive conversion and raw casting
 
@@ -1791,7 +1788,6 @@ Compatibility and transformation are not one cost class:
 - `copy`, `deep`, `move`, and `last` retain their type-specific costs;
 - transformation may evaluate member operations, construct nested values, and
   require temporaries for overlap;
-- `outer tracked` permits hidden representation and maintenance work;
 - coercive conversion and `unsafe cast` add audit and portability cost even when
   runtime work is small; and
 - posture-enabled candidates and structural mappings add compile-time analysis.
@@ -1808,7 +1804,9 @@ Diagnostics should distinguish:
 - direct shape, flattened shape, layout, and flattened-layout failure;
 - safe incompatibility from coercive target-layout failure;
 - mismatched scalar format property;
-- insufficient size, alignment, extent, or hidden tracking component;
+- insufficient size, alignment, or extent;
+- `dynamic` on the destination of a view or conversion that changes the
+  pointed-to type;
 - an anchor that is missing, inaccessible, ambiguous, non-storage, zero-size
   for a nonzero destination, or outside the source extent;
 - qualification weakening;
@@ -1830,8 +1828,8 @@ Diagnostics should distinguish:
 - by-value `unsafe cast`.
 
 Diagnostics lead with programmer names and source paths. Expanded output may
-show canonical physical paths, member offsets, scalar-format properties,
-tracking components, and selected transfer operations.
+show canonical physical paths, member offsets, scalar-format properties, and
+selected transfer operations.
 
 ## Source stability
 
@@ -1843,7 +1841,7 @@ These changes can alter source validity or behavior:
 - adding or removing a direct or flattened leaf;
 - changing member identity or qualification;
 - changing scalar width, sign, encoding, fractional position, or endian role;
-- changing size, alignment, padding, or tracking capability;
+- changing size, alignment, or padding;
 - adding or removing a compatibility posture or default result anchor;
 - changing an `own` or data-`via` path used by mapping;
 - changing a reshape entry or making two paths reach one place;
@@ -1868,7 +1866,7 @@ implementation mapping.
 Future focused work owns:
 
 - generic structural constraints;
-- reflection of posture, anchors, shape, physical/alternate paths, tracking,
+- reflection of posture, anchors, shape, physical/alternate paths,
   scalar formats, reshape declarations, and hidden report identities;
 - future scalar families supplying their own safe/coercive leaf relationships;
 - pointer-copy provenance when slicing separates a pointer from referenced

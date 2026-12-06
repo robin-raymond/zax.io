@@ -2608,7 +2608,7 @@ the value it points to depends on its kind:
 
 - a `unique` pointer, a `strong` pointer, and a raw pointer declared `move` or
   `last` are owners of the value they point to;
-- a raw `copy` or `loan` pointer holds only an address, so it is a borrower,
+- a raw `copy` or `loan` pointer owns nothing, so it is a borrower,
   and a `weak` pointer becomes an owner only by acquiring a `strong` one.
 
 So the owner rules apply through owning pointers, and the borrower rules
@@ -2632,6 +2632,29 @@ install final : ()(device : MyDevice loan * unique) = {
 
 A pinned value owned by a movable pointer stays at the same address while the
 pointer is handed around.
+
+The same holds for every pointed-to stance: whenever an owning pointer is
+moved, or a borrowing pointer is copied, to the same target, the new pointer
+keeps the pointed-to value's stance or makes that stance `loan`. Moving or
+copying a pointer moves or copies the handle, not the pointed-to value, so the
+value keeps exactly the stance it was given, as it would through a reference. That differs from passing
+a value by value, which builds a new value whose stance comes from its own
+declaration:
+
+```zax
+owner : MyValue move * unique = @
+next : MyValue move * unique = owner as last     // fine: the same stance
+pinnedOwner : MyValue loan * unique = next as last   // fine: any stance can become loan
+copyOwner : MyValue * unique = pinnedOwner as last   // error: the MyValue was made loan; it cannot become copy
+```
+
+By contrast, passing by value, as `func3(myType2 as last)` does in
+[locals and members](#locals-and-members), builds a fresh value in the
+parameter, and `func3`'s parameter declaration sets that new value's stance.
+
+Recovering a container through a pointer or reference that carries a
+containment path follows the same rule, place by place, as
+[containment paths](containment-paths.md#transfer-stances) explains.
 
 An owning pointer to a [contract](contracts.md#owning-a-value-through-a-contract)
 always pins what it points to: the programmer writes `loan` on the pointed-to

@@ -23,7 +23,7 @@ producing them.
   boundaries.
 - Read [Zax type definitions](language/type-definitions.md) for named and
   anonymous identity, stored members, type-body organization, self-reference,
-  completion, lifecycle handoffs, and `outer tracked` integration.
+  completion, and lifecycle handoffs.
 - Read [Zax unions](language/unions.md) for untagged offset-zero lenses,
   passive/all-bit-safe overlays, jagged storage, and explicit `safe<...>` lens
   claims.
@@ -38,11 +38,15 @@ producing them.
   injection, collisions, and the visibility/export baseline.
 - Read [Zax composition](language/composition.md) for named containment, data
   publication through `own`, expected-type projection through `preferred`,
-  behavior exposure, abstract fulfillment, and outer casting.
+  behavior exposure, abstract fulfillment, and outer-result routes.
 - Read [Zax contracts](language/contracts.md) for one implementation that
   works with many types: contract declarations, taking them on, static and
   dynamic dispatch, passing contracts to functions, owning a value through a
   contract, getting the concrete type back, and `satisfies`.
+- Read [Zax containment paths](language/containment-paths.md) for reaching a
+  container from a reference to one of its members: outer casts, static and
+  dynamic references to ordinary types, `within`, and what a recovered
+  container may do.
 - Read [Zax partials](language/partials.md) for adding operators, functions,
   and state to types you did not write, visibility grants, `seal` categories,
   added storage and its lifecycle, and hook points.
@@ -178,6 +182,7 @@ producing them.
 - [Namespaces and modules](language/namespaces-and-modules.md)
 - [Composition](language/composition.md)
 - [Contracts](language/contracts.md)
+- [Containment paths](language/containment-paths.md)
 - [Partials](language/partials.md)
 - [Identity types](language/identity-types.md)
 - [Structural shapes and compatibility](language/structural-shapes-and-compatibility.md)

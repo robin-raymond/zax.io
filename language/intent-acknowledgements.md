@@ -211,7 +211,8 @@ copying a diagnostic message.
 | `receiver-transfer` | Pass the whole receiver `_` on with `move` or `last`, directly or through a reference made from `_` | [Transfer stances](transfer-stances.md#passing-the-receiver-on) |
 | `asymmetric-saturating-magnitude` | Parse `\|\|value\|` as asymmetric saturating magnitude rather than malformed norm | [Integer operator catalog](integer-operator-catalog.md#magnitude) |
 | `redundant-control-placement` | Deliberately restate detached placement even though `controlArena:` already implies it | [Pointers, allocation, and arenas](pointers-and-arenas.md#allocation-policy-enclosure) |
-| `redundant-outer-tracking` | Deliberately retain optional tracked outer-provenance semantics when the selected contract proves the exact origin | [Zax composition](composition.md#deliberately-retaining-redundant-tracking) |
+| `unknown-containment-path` | Deliberately form a dynamic reference or pointer with `as dynamic` on an operand about whose place nothing is known, so its containment path is empty | [Zax containment paths](containment-paths.md#forming-a-dynamic-reference-or-pointer) |
+| `redundant-outer-check` | Deliberately keep a checked `dynamic outer cast` or `dynamic via`, and its optional result, when the selected contract proves the exact origin | [Zax containment paths](containment-paths.md#what-a-proof-covers) |
 | `reference-tracks-replacement` | Deliberately use a member reference after complete replacement of its container, so it observes the new member instance | [Lifetimes and references](lifetimes-and-references.md#direct-member-references-cross-a-renewal-boundary) |
 | `inner-pointer-tracks-replacement` | Deliberately form an interior pointer whose container place is replaceable, so after replacement it reaches the new member | [Pointers, allocation, and arenas](pointers-and-arenas.md#interior-pointers) |
 | `conditionally-unallocated-member` | Deliberately suppress a member's declared automatic allocation while permitting a normal constructor path to leave the pointer vacant | [Construction and destruction](construction-and-destruction.md#automatic-and-explicit-member-construction) |
@@ -236,53 +237,53 @@ That behavior is defined by
 category identifier remains unsettled and examples mark the spelling
 provisional rather than adding it to this accepted registry prematurely.
 
-### Redundant outer tracking
+### Redundant outer check
 
 Selected-contract exact-origin proof makes plain `outer cast` or ordinary
-outer-result `via` safe and non-optional. Writing the corresponding tracked
-operation is still defined, but it strongly suggests that the programmer
-believes runtime tracking is necessary. The ordinary form states the proved
-result directly. Here the member type permits outer tracking and the selected
-contract proves that `engine` came from exactly `Car.engine`:
+outer-result `via` safe and non-optional. Writing the checked form is still
+defined, but it strongly suggests that the programmer believes a run-time
+check is necessary. The ordinary form states the proved result directly. Here
+the selected contract proves that `engine` came from exactly `Car.engine`, and
+`engine` also carries its containment path:
 
 ```zax
-knownCar : Car & = engine outer cast Car.engine
+knownCar : Car readonly loan & = engine outer cast Car.engine
 ```
 
-If the programmer deliberately wants the optional tracked contract instead,
-the complete expression is acknowledged:
+If the programmer deliberately wants the checked operation and its optional
+result instead, the complete expression is acknowledged:
 
 ```zax
-possibleCar : Car & ? =
-  intent<redundant-outer-tracking>{
-    engine tracked outer cast Car.engine
+possibleCar : Car readonly loan & ? =
+  intent<redundant-outer-check>{
+    engine dynamic outer cast Car
   }
 ```
 
-For `tracked via`, the acknowledgement encloses the complete routed
+For `dynamic via`, the acknowledgement encloses the complete routed
 declaration:
 
 ```zax
-intent<redundant-outer-tracking>{
+intent<redundant-outer-check>{
   possibleOwner final : (result : Car loan & ?)() =
-    tracked via engine.selectedPeer
+    dynamic via engine.selectedPeer
 }
 ```
 
-The category preserves the optional result and accepts the applicable
-`outer tracked` representation and lifecycle costs. It does not force a
-physical metadata read when ordinary as-if optimization can remove one.
+The category preserves the optional result and accepts the cost of the check.
+It does not force the check to run when ordinary as-if optimization can remove
+it.
 
 This intent error exists only when the selected mainline or explicitly selected
 extension contract establishes the proof. A compiler's stronger private
 analysis cannot require the acknowledgement. Conversely, when the selected
-contract does not establish exact origin, tracking is necessary and the
+contract does not establish exact origin, the check is necessary and the
 category is inapplicable.
 
 This category cannot preserve a redundant `safe<exact-origin>` claim;
 selected-contract proof makes that claim a non-acknowledgeable error that must
-be removed. Complete outer-provenance behavior belongs to
-[Zax composition](composition.md#proved-tracked-and-claimed-outer-casting).
+be removed. Complete outer-cast behavior belongs to
+[Zax containment paths](containment-paths.md#what-a-proof-covers).
 
 ### Repeated and duplicate resource entries
 

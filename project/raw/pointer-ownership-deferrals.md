@@ -86,8 +86,10 @@ device .= openDevice()          // undecided: same address, new value
 ## Owning raw pointers compared with blockless `unique`
 
 An owning raw pointer (`* move` or `* last`) and a blockless `unique` both own
-one allocation alone with no control block, and neither can point inside an
-allocation. They differ in that only the raw owner allows raw borrowers:
+one allocation alone with no control block. Neither can point inside an
+allocation unless it is dynamic, in which case its
+[containment path](../../language/containment-paths.md) leads to the
+allocation root. They differ in that only the raw owner allows raw borrowers:
 
 ```zax
 rawOwner : MyValue * last = @

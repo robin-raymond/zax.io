@@ -166,8 +166,9 @@ Each category names one fact. The domain owner defines the fact precisely.
 | `lifetime-escape` | A reference's target outlives its use, where the compiler lost track of where the target came from | [Lifetimes and references](lifetimes-and-references.md) |
 | `unique-raw-borrow` | A raw pointer does not come from inside a `unique` allocation | [Pointers, allocation, and arenas](pointers-and-arenas.md#raw-pointers) |
 | `valid-representation` | These bits are a valid value of this type | [Unions](unions.md#unsafe-union), [floating-point scalars](floating-point-scalars.md) |
-| `exact-origin` | A member reference or pointer really came from the named container member, or a dynamic contract lens is really on a value of the named type | [Composition](composition.md#proved-tracked-and-claimed-outer-casting), [contracts](contracts.md#without-the-check) |
+| `exact-origin` | A member reference or pointer really refers to a place at the named member path, or the value behind a dynamic reference or contract lens really sits inside a value of the named type | [Containment paths](containment-paths.md#proved-claimed-and-checked), [contracts](contracts.md#without-the-check) |
 | `opaque-type` | An erased owner or observer really holds this type | [Pointers, allocation, and arenas](pointers-and-arenas.md#safe-owner-recovery) |
+| `allocation-root` | A dynamic `unique` or owning raw pointer points at its allocation root, so it can drop its containment path | [Containment paths](containment-paths.md#dropping-a-containment-path) |
 | `partial-instance-access` | Code given an incomplete instance touches only members already constructed | [Construction and destruction](construction-and-destruction.md) |
 | `partial-instance-escape` | Code that receives an incomplete instance does not use it before it is complete | [Construction and destruction](construction-and-destruction.md) |
 | `destruction-path-complete` | Every path through a destructor ended the member | [Construction and destruction](construction-and-destruction.md#destructor-declarations-and-sequence) |
@@ -651,10 +652,11 @@ Examples:
 - [optional values](optional-values.md) defines presence and boxed access;
 - [function invocation](function-invocation.md) defines result and parameter
   completion;
-- [composition](composition.md) distinguishes proof-required, tracked checked,
-  and claimed outer casting, defines the receiver-origin proof required for
-  non-optional outer result remapping, and owns `tracked via` and the
-  `exact-origin` claim;
+- [containment paths](containment-paths.md) distinguishes proved, checked,
+  and claimed outer casting and owns the `exact-origin` claim on outer casts;
+- [composition](composition.md) defines the receiver-origin proof required for
+  non-optional outer result remapping, and owns `dynamic via` and the
+  `exact-origin` claim on routes;
 - [transfer stances](transfer-stances.md) defines moved-from and terminal source
   states;
 - integer owners define overflow, narrowing, and required-result behavior; and
@@ -667,7 +669,7 @@ qualifies.
 In particular, an intent acknowledgement cannot authorize a composition
 provenance claim. A `safe<exact-origin>` claim accepts responsibility for an
 unproved relationship at the exact forwarding or outer-cast site. A false
-claim has the consequences defined by the composition operation.
+claim has the consequences defined by the route or outer cast it covers.
 
 ### Union lens validity
 
@@ -969,38 +971,44 @@ The source-validity outcomes are:
 | Explicitly selected stronger extension proof succeeds | That proof may become canonical, making the unmarked form required and a redundant claim an error for that source |
 | Any compiler proves the claimed fact false | Reject the operation, with or without the claim |
 
-Composition provenance is a concrete example:
+Outer casts are a concrete example. Here `memberReference` is a dynamic
+reference, so both the plain and the checked forms can be written:
 
 ```zax
-proved : Container & =
+proved : Container readonly loan & =
   memberReference outer cast Container.member
 
-deliberatelyTracked : Container & ? =
-  intent<redundant-outer-tracking>{
-    memberReference tracked outer cast Container.member
+deliberatelyChecked : Container readonly loan & ? =
+  intent<redundant-outer-check>{
+    memberReference dynamic outer cast Container
   }
 ```
 
 If the selected contract requires and establishes exact-origin proof at this
-site, plain `outer cast` produces the non-optional result without tracking, while
-retaining a `safe<exact-origin>` claim around it is an error. A deliberately
-retained tracked operation requires `intent<redundant-outer-tracking>`,
-preserving its optional result and potential tracking costs without forcing a
-physical metadata read.
+site, plain `outer cast` produces the non-optional result without a check,
+while retaining a `safe<exact-origin>` claim around it is an error. A
+deliberately retained checked operation requires
+`intent<redundant-outer-check>`, preserving its optional result and the cost
+of the check without forcing the check to run.
 
-Without contract-required proof, plain `outer cast` alone is rejected. The
-programmer may write the optional `tracked outer cast`, or write the plain
-cast inside `safe<exact-origin>{...}` for an unchecked non-optional result,
-even if one compiler privately proves the origin. That private proof cannot
-require the intent category, change the tracked result shape, or reject the
-portable claim. An explicitly selected stronger extension may make plain
-`outer cast` canonical and make tracked use acknowledgement-required. A
-compiler-proved impossible origin rejects the plain and claimed forms; the
-tracked checked form instead produces absence.
+When the selected contract does not prove the origin, the compiler rejects
+plain `outer cast` on its own. The programmer may write `dynamic outer cast`
+for a checked result (an optional reference, or a pointer that may be vacant),
+or write either cast inside `safe<exact-origin>{...}` for an unchecked
+non-optional result. This holds even if one compiler proves the origin on its
+own: that compiler cannot reject the claim as redundant, cannot require
+`intent<redundant-outer-check>`, and cannot change the result type of
+`dynamic outer cast`. If the source selects a stronger extension contract
+whose proof succeeds, plain `outer cast` is accepted alone there, and keeping
+the checked form needs the acknowledgement. When any compiler proves that the
+member is not inside such a container, the plain and claimed forms are
+errors, as for every claim proved false, and the checked form gives an absent
+or vacant result.
 
-The composition owner defines the exact origin proof class and applies the same
+[Zax containment paths](containment-paths.md#what-a-proof-covers) defines the
+exact-origin proof for outer casts. Composition applies the same
 distinction to callable result mapping: plain `via` for a proved non-optional
-outer result, `tracked via` for a checked optional result, and plain `via`
+outer result, `dynamic via` for a checked optional result, and plain `via`
 inside `safe<exact-origin>{...}` for an unproved non-optional result.
 
 ### A compiler may prove more

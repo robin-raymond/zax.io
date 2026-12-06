@@ -235,11 +235,24 @@ relaxed-role fulfillments are not one merged implementation or a dispatch table,
 and family adoption is not singular adoption with an unrecorded wildcard.
 
 Reflection must also keep selected-contract static origin proof, the plain
-proof-required `outer cast` or `via` operation, the `outer tracked` type
-capability and runtime placement state, and an explicitly checked
-`tracked outer cast` or `tracked via` operation distinct. No general reflection
+proof-required `outer cast` or `via` operation, and an explicitly checked
+`dynamic outer cast` or `dynamic via` operation distinct. No general reflection
 syntax, metadata schema, or compile-time/runtime availability for these
 composition facts is accepted by this raw input.
+
+A reference or pointer whose dispatch is `dynamic` carries a
+[containment path](../../language/containment-paths.md) recorded where it was
+formed. Programs cannot currently ask which path it recorded:
+
+```zax
+// Illustrative only; no such query exists
+view : Engine readonly loan & dynamic = myGarage.car.engine as dynamic
+recorded := path of view      // invented spelling: would report Garage.car.engine
+```
+
+Reopen when debugging, logging, or serialization needs to report the recorded
+path. Any such query must report only what the path records, never claim that
+a reference is outside a container merely because its path stops earlier.
 
 The replacement-permission question above is a live consequence: `is final`
 deliberately reports the resolved type-use or referent-place truth, so a program
@@ -349,9 +362,7 @@ Future reflection must report structural facts without merging their authority:
 - effective compatibility posture, including default `compatible strict`;
 - a result's default source anchor and an explicit use-site anchor;
 - physical resident places separately from `own` and data-`via` paths;
-- no-storage `reshape` declarations and each directional path mapping;
-- hidden `outer tracked` components without promising one backend
-  representation; and
+- no-storage `reshape` declarations and each directional path mapping; and
 - shared compiler-hidden arithmetic-report identity separately from the
   caller-facing lack of a source name.
 

@@ -347,58 +347,44 @@ Complete publication and forwarding eligibility belongs to
 [Zax composition](composition.md#publication-stops-at-semantic-indirection).
 
 An outer cast travels in the opposite direction. It starts with a reference or
-pointer to a stored member and names the exact physical path through which an
-immediate container would hold that member:
+pointer to a stored member and gives a reference or pointer to a container
+that holds it:
 
 ```zax
-Engine :: type outer tracked {
+Engine :: type {
 }
 
 Car :: type {
   engine : Engine
 }
 
-recover final : (car : Car loan & ?)(engine : Engine loan &) = {
-  return engine tracked outer cast Car.engine
+inspectCar final : ()(car : Car readonly loan &) = {
+  engine : Engine readonly loan & = car.engine
+  sameCar : Car readonly loan & = engine outer cast Car.engine   // proved: engine can only be car.engine
+}
+
+recover final : (result : Car readonly loan & ?)(engine : Engine readonly loan & dynamic) = {
+  return engine dynamic outer cast Car   // checked against the containment path engine carries
 }
 ```
 
-A `tracked outer cast` returns an optional reference because an `Engine &` might
-name a standalone engine or an engine stored somewhere other than `Car.engine`.
-It explicitly uses the `outer tracked` placement capability to perform that
-checked operation. A plain `outer cast` inside `safe<exact-origin>{...}` skips
-the check and makes the programmer responsible for the provenance claim. No
-outer-cast form can use an expired origin or revive an ended resident.
+The recovered reference's origin is the container's origin: `sameCar` refers
+to the same `Car` as `car`, and `recover`'s result is tied to whatever
+container the caller's `engine` came from. No outer-cast form can use an
+expired origin or revive an ended resident.
 
-A selected contract may instead require a site-specific exact-origin proof:
+A dynamic reference can reach every container in its containment path, so for
+the [renewal rules](#direct-member-references-cross-a-renewal-boundary) it
+counts as a loan of all of them, as a contract lens counts as a loan of its
+whole original value (described next). With a plain reference, one with no
+dispatch word written, code can cast to a container only when the compiler
+proves every origin that can reach the cast, or under a `safe<exact-origin>`
+claim. With a claim, the programmer vouches for the
+origin, and the ordinary lifetime rules then apply to the recovered reference
+as if the compiler had proved it.
 
-```zax
-LocalEngine :: type {
-}
-
-LocalCar :: type {
-  engine : LocalEngine
-}
-
-inspectCar final : ()(car : LocalCar loan &) = {
-  engine : LocalEngine & = car.engine
-  sameCar : LocalCar & = engine outer cast LocalCar.engine
-  inspect(sameCar)
-}
-```
-
-When every value reaching the cast operand is proved to come from exactly
-`LocalCar.engine`, plain `outer cast` produces a non-optional result without
-`outer tracked` or runtime work. If the selected contract does not establish
-that proof, plain `outer cast` is rejected rather than silently becoming a
-tracked optional operation. Same-typed sibling members, arbitrary parameters,
-callbacks, raw-pointer or opaque ingress, and exported acceptance of standalone
-members can defeat the proof when they can reach this site. Unrelated external
-construction does not defeat a closed internal flow merely because it creates
-another `LocalEngine`.
-
-Complete forms and costs belong to
-[Zax composition](composition.md#outer-casting-to-an-immediate-container).
+Complete forms, proofs, and costs belong to
+[Zax containment paths](containment-paths.md#outer-casts).
 
 ### Contract members
 

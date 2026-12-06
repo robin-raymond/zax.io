@@ -449,6 +449,36 @@ writes `dynamic`). Zax has no implicit dynamic dispatch. Dispatch is unrelated t
 a [callable binding kind](#callable-binding-kind). See
 [Zax contracts](contracts.md#static-and-dynamic-dispatch).
 
+Inside a function whose contract parameter lets the caller choose, or a
+generic's body, `as dispatched` passes a value on with whichever dispatch the
+caller chose, and never forces dynamic dispatch. See
+[passing a parameter on](contracts.md#passing-a-parameter-on).
+
+The same words are the dispatch on a reference or pointer to an ordinary type:
+with `& static` or `* static`, the compiler builds a separate copy of the
+function for each [containment path](#containment-path) passed, and
+`& dynamic` or `* dynamic` carries the containment path at run time. See
+[Zax containment paths](containment-paths.md#dispatch-on-references-and-pointers).
+
+## Containment path
+
+A **containment path** is the chain of containers from the outermost one
+recorded down to a member, such as `Garage.car.engine`. A reference or pointer
+to an ordinary type whose dispatch is `dynamic` carries one, formed from the
+member path written before `as dynamic` (and any origin the selected language
+contract proves), so code can later reach those containers with
+`dynamic outer cast`:
+
+```zax
+view : Engine readonly loan & dynamic = myGarage.car.engine as dynamic   // carries Garage.car.engine
+garage : Garage readonly loan & ? = view dynamic outer cast Garage
+```
+
+A containment path records only what was known where it was formed. `within`
+makes the compiler check that the recorded path reaches a stated container.
+See
+[Zax containment paths](containment-paths.md).
+
 ## Contract lens
 
 A **contract lens** is a reference or pointer to a contract fulfill member.
@@ -1421,39 +1451,32 @@ See [Zax declarations and bindings](declarations-and-bindings.md#outward-declara
 ## Outer cast
 
 An **outer cast** starts with a reference or pointer to a stored member and
-casts outward to the immediate container that holds the member at a named
-physical path:
+gives a reference or pointer to a container that holds it:
 
 ```zax
-car : Car & = engine outer cast Car.engine
-possibleCar : Car & ? = engine tracked outer cast Car.engine
+car : Car readonly loan & = engine outer cast Car.engine
+possibleCar : Car readonly loan & ? = engineView dynamic outer cast Car
 ```
 
-Plain `outer cast` requires a proof mandated by the selected language contract
-(the language's analysis rules, unrelated to a Zax `contract` declaration) and
-returns a non-optional reference, or a same-role pointer for a pointer
-operand, without runtime tracking.
-`tracked outer cast` checks the placement at runtime; a reference operand
-produces an optional reference, and a pointer operand produces a same-role
-pointer that is vacant on failure. Inside `safe<exact-origin>{...}`, plain
-`outer cast` relies on the programmer's claim that the placement is correct.
-An outer cast of a `strong` or `weak` pointer keeps its
-ownership role. The exact path matters when a container
-stores several members of the same type.
+Plain `outer cast` requires a proof required by the selected language contract
+(the language's analysis rules, unrelated to a Zax `contract` declaration), or
+a `safe<exact-origin>{...}` claim, and returns a non-optional reference, or a
+same-role pointer for a pointer operand, without a run-time check. On an
+ordinary member it names a member path, or a type that holds the member's type
+in exactly one place; on a contract lens it names the original type.
 
-**`dynamic outer cast`** is a separate operation that gets back the
-[original value](#contract-lens) behind a dynamic contract reference or
-pointer. The programmer writes a type rather than a member path, because the
-dispatcher already records the member, and the cast checks the type at run
-time:
-`circle : Circle readonly loan & ? = shape dynamic outer cast Circle`. See
-[Zax contracts](contracts.md#getting-the-concrete-type-back).
+**`dynamic outer cast`** checks at run time, using what the operand carries:
+a [containment path](#containment-path), a dynamic
+[contract lens](#contract-lens)'s dispatcher, or a managed pointer's control
+block. It names a type. A reference operand produces an optional reference,
+and a pointer operand produces a same-role pointer that is vacant on failure.
+An outer cast of a `strong`, `weak`, or `unique shareable` pointer keeps its
+ownership role and control block. See
+[Zax containment paths](containment-paths.md#outer-casts).
 
 The word `outer` has a separate contextual type use inside a type's abstract
 role, where it denotes the type of the container that fulfills the role. A contract's
-roles cannot use it. See [abstract roles and explicit fulfillment](composition.md#abstract-roles-and-explicit-fulfillment)
-and
-[Zax composition](composition.md#outer-casting-to-an-immediate-container).
+roles cannot use it. See [abstract roles and explicit fulfillment](composition.md#abstract-roles-and-explicit-fulfillment).
 
 ## Protected intrinsic signature
 

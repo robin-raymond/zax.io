@@ -6,8 +6,8 @@
 | Audience | Human developers allocating dynamic storage and choosing ownership, sharing, disposition, and pointer-lifetime behavior |
 | Applies To | Declaration-bound allocation, programmer-facing raw and managed pointers, ownership transitions, weak observation, arenas, allocation disposition, control blocks, collection, and cross-thread lifetime accounting; not a formal grammar or ABI |
 | Implementation State | Not established by this repository |
-| Owns | The `@` allocation family and policy enclosure; borrowing and owning raw pointers; tracked borrowers and untracked `* unsafe` pointers; raw pointers near `unique` allocations; stances on pointer layers and pointed-to values; `unique`, `shareable`, `strong`, `weak`, and pointer-layer `atomic` behavior; interior pointers and `inner`; arena-backed dynamic allocation; allocation records; destruction/recovery/collection choices; control-block obligations; pointer `reset` and raw `vacate`; immediate presence, weak liveness probing, `strong count probe`, `is allocation root`, and ownership transitions; `OpaqueOwner`, `OpaqueObserver`, and `OpaqueReferenceObserver`; allocation/pointer costs and diagnostics |
-| Does Not Own | The cohesive Nothing-instance and prepared-access model ([Nothing instances](nothing-instances.md)); general declaration initialization ([declarations and bindings](declarations-and-bindings.md)); constructor and packet behavior ([construction and destruction](construction-and-destruction.md)); complete result mapping ([function invocation](function-invocation.md)); non-owning references and life paths ([lifetimes and references](lifetimes-and-references.md)); complete transfer-stance behavior ([transfer stances](transfer-stances.md)); execution-context construction and replacement ([execution context](execution-context.md)); pointer representation integers ([integers](integers.md)); `unsafe cast` and pointer/integer conversion ([conversions and casts](casting.md)); outer-cast mechanics ([composition](composition.md)); pointee operation thread safety; or arena API/registration |
+| Owns | The `@` allocation family and policy enclosure; borrowing and owning raw pointers; tracked borrowers and untracked `* unsafe` pointers; raw pointers near `unique` allocations; stances on pointer layers and pointed-to values; `unique`, `shareable`, `strong`, `weak`, and pointer-layer `atomic` behavior; interior pointers, `inner`, and owners that point inside an allocation; arena-backed dynamic allocation; allocation records; destruction/recovery/collection choices; control-block obligations; pointer `reset` and raw `vacate`; immediate presence, weak liveness probing, `strong count probe`, `is allocation root`, and ownership transitions; `OpaqueOwner`, `OpaqueObserver`, and `OpaqueReferenceObserver`; allocation/pointer costs and diagnostics |
+| Does Not Own | The cohesive Nothing-instance and prepared-access model ([Nothing instances](nothing-instances.md)); general declaration initialization ([declarations and bindings](declarations-and-bindings.md)); constructor and packet behavior ([construction and destruction](construction-and-destruction.md)); complete result mapping ([function invocation](function-invocation.md)); non-owning references and life paths ([lifetimes and references](lifetimes-and-references.md)); complete transfer-stance behavior ([transfer stances](transfer-stances.md)); execution-context construction and replacement ([execution context](execution-context.md)); pointer representation integers ([integers](integers.md)); `unsafe cast` and pointer/integer conversion ([conversions and casts](casting.md)); outer casts, containment paths, and dynamic dispatch on pointers ([containment paths](containment-paths.md)); pointee operation thread safety; or arena API/registration |
 | Source / Provenance | Legacy pointer, memory-allocation, custom-allocator, strong/weak, handle/hint, context, and `Nothing` evidence reconciled with current declaration, transfer, construction, and lifetime design |
 | Supersedes | Current-purpose portions of the retired root pointer and allocation pages |
 
@@ -109,16 +109,27 @@ included, owns the value it points to, so an unmarked pointed-to value is
 `copy`, as in `owner : MyValue * last = @`. A local raw
 pointer bound to one visible value takes its pointed-to stance from that value
 according to
-[references you declare](transfer-stances.md#references-you-declare). A
-borrowing pointer's pointed-to stance is set when it is formed and can only
-narrow afterward:
+[references you declare](transfer-stances.md#references-you-declare).
+
+A pointer's pointed-to stance is set when the pointer is formed. Afterward,
+every pointer made from it to the same target, owning or borrowing, keeps that
+stance or makes it `loan`. Handing a pointer over moves the handle, not the value, so the value
+keeps exactly what it was given, as it would through a reference. Any stance
+can become `loan`, because a `loan` allows no copy or move of the value:
 
 ```zax
 myValue : MyValue
 view : MyValue copy * = myValue            // formed from the owner
-lent : MyValue loan * = view               // fine: narrows to loan
-taker : MyValue move * = view              // error: view cannot write as move
+lent : MyValue loan * = view               // fine: copy becomes loan
+taker : MyValue move * = view              // error: view's MyValue was given copy, not move
 taker2 : MyValue move * = myValue as move  // fine: the owner gives move when forming it
+
+owner : MyValue move * unique = @
+pinned : MyValue loan * unique = owner as last   // fine: move becomes loan; the value is pinned from now on
+
+other : MyValue move * unique = @
+widened : MyValue * unique = other as last       // error: other's MyValue was given move;
+                                                 // a handover keeps move or changes it to loan
 ```
 
 ## Allocate through a declaration
@@ -596,10 +607,13 @@ owner = otherOwner as last           // frees owner's old allocation, then takes
 owner = (: MyValue *)                // frees owner's allocation and leaves owner vacant
 ```
 
-Like a blockless `unique`, an owning raw pointer holds only one address and no
-control block, so **an owning raw pointer can never point inside an
+Like a blockless `unique`, an owning raw pointer has no control block, so **an
+owning raw pointer that holds only one address can never point inside an
 allocation**. It can free an allocation only when it points at the
-allocation's start.
+allocation's start. A dynamic owning raw pointer also carries a containment
+path, which lets it point inside, as
+[owners that point inside an allocation](#owners-that-point-inside-an-allocation)
+explains.
 
 **The one built-in raw-pointer rule.** Ordinarily, the owner of a `copy`
 variable may write `as move` or `as last` on it. A raw `copy` or `loan`
@@ -929,19 +943,22 @@ Detached block storage can be released. An inline block can be logically
 retired, but its coallocated bytes normally remain until the object allocation
 ends.
 
-A blockless `unique` records only one address. Without a control block, nothing
-records where an allocation root begins, so a complete allocation behind an
-[interior pointer](#interior-pointers) cannot be found or disposed. That is why a
-blockless `unique` never holds an interior pointer, and why shedding a control
-block requires a pointer to target its allocation root. Shedding from an interior
-target fails like a failed claim: the `unique` destination is vacant.
+A blockless `unique` that is not dynamic records only one address. Without a
+control block, nothing records where an allocation root begins, so a complete
+allocation behind an [interior pointer](#interior-pointers) cannot be found or
+disposed. That is why such a pointer never points inside an allocation, and
+why shedding a control block into it requires the pointer to target its
+allocation root. Shedding from an interior target into it fails like a failed
+claim: the `unique` destination is vacant. A dynamic `unique` carries the
+[containment path](containment-paths.md) from the allocation root, so it can
+point inside; see
+[owners that point inside an allocation](#owners-that-point-inside-an-allocation).
 
 A blockless `unique` [contract owner](contracts.md#owning-a-value-through-a-contract)
-points at a contract member but owns the whole value that contains that
-member. The owner's dispatcher can find where that containing value starts,
-but not where any larger allocation enclosing the value starts, so the
-containing value itself must be the allocation root. The same rule applies to
-an owning raw contract pointer.
+points at a contract member but owns the whole allocation. When it is formed
+through an ordinary member with `inner`, it also records the containment path
+from the allocation root, so the value that contains the member need not be
+the allocation root. The same applies to an owning raw contract pointer.
 
 ### Strong ownership
 
@@ -968,9 +985,9 @@ points to, because a copy cannot name an allocation arena.
 
 `strong` uses local shared accounting. Copies must not cross thread boundaries
 without first passing through unique ownership: `unique` for a pointer that
-targets its allocation root, or `unique shareable` for an
-[interior pointer](#interior-pointers), which can never become blockless
-`unique`. Atomic roles cross directly.
+targets its allocation root, `unique shareable` for an
+[interior pointer](#interior-pointers), or a dynamic `unique` for an interior
+pointer that carries its containment path. Atomic roles cross directly.
 
 ### Weak observation
 
@@ -1275,12 +1292,22 @@ The claim succeeds only when:
 - exactly one strong owner remains;
 - no weak observers remain;
 - an atomic source can claim that state atomically; and
-- for a blockless `unique` or owning raw (`* move` or `* last`) destination,
-  the pointer targets its allocation root.
+- for a blockless `unique` or owning raw (`* move` or `* last`) destination
+  that is not dynamic, the pointer targets its allocation root.
 
 A `unique shareable` destination keeps the control block, so it may hold an
-[interior pointer](#interior-pointers). A blockless `unique` or owning raw
-pointer cannot.
+[interior pointer](#interior-pointers). A dynamic blockless `unique` or owning
+raw destination may too, because its containment path leads to the root:
+
+```zax
+sharedEngine : Engine * dynamic strong = inner sharedCar.engine as dynamic
+soleEngine : Engine * dynamic unique = sharedEngine as last
+// succeeds when sharedEngine is the only owner and no weak pointer remains; the block is retired
+```
+
+The source must itself be dynamic, because a pointer that is not dynamic has
+no containment path to hand over. A blockless `unique` or owning raw
+destination that is not dynamic cannot hold an interior pointer.
 
 On success:
 
@@ -1337,8 +1364,8 @@ through the chain:
   everything beyond it.
 
 Each layer carries one stance. On a borrowed layer, the stance written before
-its `*` is the stance that borrower was given for the inner layer, which may
-narrow what the owner declared:
+its `*` is the stance that borrower was given for the inner layer: the stance
+the owner declared, or `loan`:
 
 ```zax
 owner : MyType copy * last = @
@@ -1509,15 +1536,14 @@ typed pointer creates a vacant observer that still remembers that pointee type,
 stance, and qualifiers.
 
 Safe recovery must state the type, stance, and qualifiers explicitly. Recovery
-may keep the same stance or narrow to a stance whose permitted operations all
-fit inside what was put in, and may turn `writable` into `readonly`; requesting
-a stance or qualifier that was not put in fails. When both sides are visible,
+may keep the stance that was put in or make it `loan`, and may turn `writable`
+into `readonly`; requesting any other stance or qualifier fails. When both sides are visible,
 the compiler reports a mismatch at compile time. When the observer is truly
 opaque, a type, stance, or qualifier mismatch produces a vacant pointer:
 
 ```zax
 back : MyValue copy * = opaque       // fine: the same stance
-lent : MyValue loan * = opaque       // fine: loan permits nothing, so it fits inside copy
+lent : MyValue loan * = opaque       // fine: any stance can become loan
 taker : MyValue move * = opaque      // error: copy was put in; move was not
 ```
 
@@ -1543,9 +1569,10 @@ It always binds one fixed place, cannot be vacant, never rebinds, and has no
 the same place and extends no lifetime.
 
 Direct recovery must state the type, stance, and qualifiers explicitly. It
-follows the same narrowing rule as `OpaqueObserver`: a loan put into `opaque`
-can only be recovered as `loan`, and recovery may turn `writable` into
-`readonly` but never the reverse.
+follows the same rule as `OpaqueObserver`: recovery keeps the stance that was
+put in or makes it `loan`, so a loan put into `opaque` can only be recovered
+as `loan`, and recovery may turn `writable` into `readonly` but never the
+reverse.
 
 The observer itself always holds a target, but recovering a typed reference
 from it can still fail, like every other recovery from an erased value. So
@@ -1562,8 +1589,9 @@ An `is type MyType` test proves only the type, so recovery after it still
 gives an optional reference: the stance or qualifiers could still differ. To
 get a non-optional reference, use `is recoverable as` with the whole
 destination type, including its qualifiers and stance. The test is true when
-recovery into that destination would succeed, and recovery into the same
-destination, or a narrower one, then needs no second check:
+recovery into that destination would succeed. Recovery into the same
+destination, or into one that only makes the stance `loan` or the access
+`readonly`, then needs no second check:
 
 ```zax
 typed : MyType writable copy & = value
@@ -1579,12 +1607,13 @@ opaque is recoverable as MyType writable move &   // false: move was never put i
 
 `is recoverable as` does not require an exact match: `typed` was erased as
 `writable copy`, and the test for `readonly loan` is true because recovery may
-narrow both. A recovery into a wider destination than the one tested, such as
-`writable` after testing `readonly`, stays optional.
+make the stance `loan` and the access `readonly`. A recovery that asks for
+more than the test did, such as `writable` after testing `readonly`, stays
+optional.
 
-Safe recovery from either observer preserves or narrows stance and access
-qualifiers, never manufactures ownership, and requires the recorded `immutable`
-or `final` truth to match.
+Safe recovery from either observer keeps the stance or makes it `loan`, keeps
+the access qualifiers or makes them `readonly`, never manufactures ownership,
+and requires the recorded `immutable` or `final` truth to match.
 
 The `safe<opaque-type>` claim described in
 [safe owner recovery](#safe-owner-recovery) works for both observers too. It
@@ -1648,7 +1677,7 @@ engine : Engine * strong = car.engine // error: a member place is not an owner
 `inner` is a special operation. Its operand is a **path**, the pointer
 followed by the members it walks through, not a value computed first and then
 passed in. Only a few Zax operations take paths, including `inner`, the
-[outer-cast forms](composition.md#outer-casting-to-an-immediate-container), and
+[outer-cast forms](containment-paths.md#outer-casts), and
 the offset queries such as `target offset of`. Programmers cannot write
 operators that take paths.
 
@@ -1694,8 +1723,8 @@ pointer produces an error rather than silently choosing a different `inner`.
 | --- | --- |
 | `strong` or `strong atomic` | The same role, sharing the root's control block and strong count |
 | `weak` or `weak atomic` | The same role, observing without ownership |
-| `unique` or `unique shareable` | Error: a second owner of a uniquely owned allocation |
-| Raw | Error: there is no control block to share |
+| `unique` or `unique shareable` | Error: a second owner of a uniquely owned allocation. With `as last` and a dynamic result, it is instead a transfer; see [owners that point inside an allocation](#owners-that-point-inside-an-allocation) |
+| Raw | Error: there is no control block to share. An owning raw root with `as last` and a dynamic result is a transfer, as for `unique` |
 
 The root may itself be an interior pointer. `inner engine.crankshaft` shares the
 same control block as `engine` and `car`.
@@ -1709,24 +1738,30 @@ restored : Engine * strong = observer   // targets car.engine again, or is empty
 
 ### Returning to the container
 
-An [outer cast](composition.md#outer-casting-to-an-immediate-container) on a
-managed pointer keeps its role and control block:
+An [outer cast](containment-paths.md#managed-pointers) on a managed pointer
+keeps its role and control block:
 
 ```zax
-sameCar : Car * strong = engine outer cast Car.engine
+sameCar : Car * strong = engine outer cast Car.engine     // proved: engine was formed from car above
 // sameCar is allocation root: true
+
+findCar final : (result : Car * strong)(someEngine : Engine * strong) = {
+  return someEngine dynamic outer cast Car   // checked through the control block; vacant if not in a Car
+}
 ```
 
-Each outer cast crosses one immediate boundary, so returning from
-`inner car.axle.wheel` takes two casts. Composition owns the proved, tracked,
-and claimed forms.
+The control block knows the allocation root and its type, so a checked
+`dynamic outer cast` can return to any container between the root and the
+target, not only the root. [Containment paths](containment-paths.md#outer-casts)
+owns the proved, claimed, and checked forms.
 
-### Interior pointers never become blockless `unique` or owning raw pointers
+### Interior pointers that are not dynamic never become blockless `unique` or owning raw pointers
 
 Neither a blockless `unique` pointer nor an owning raw pointer (`* move` or
-`* last`) has a control block. Each records only one address, so it has
-nowhere to remember the allocation root it would have to dispose. Claiming
-either from an interior pointer therefore fails:
+`* last`) has a control block. One that is not dynamic records only one
+address, so it has nowhere to remember the allocation root it would have to
+dispose. Claiming either from an interior pointer that is not dynamic
+therefore fails:
 
 ```zax
 exclusive : Engine * unique = engine as last
@@ -1750,6 +1785,92 @@ exclusive : Car * unique = sameCar as last   // succeeds if sameCar is now the o
 
 See [shared to unique](#shared-to-unique) for the complete claim conditions and
 `is allocation root`.
+
+### Owners that point inside an allocation
+
+Sometimes a program allocates a larger value and later hands one part of it,
+with ownership, to code that consumes it. A dynamic `unique` or owning raw
+pointer can do that. It points at the part, carries the
+[containment path](containment-paths.md) from the allocation root down to it,
+and owns the whole allocation:
+
+```zax
+Vehicle :: type {
+  engine : Engine move      // the member's declared stance, which the pointer below repeats
+}
+
+consume final : ()(engine : Engine move * dynamic unique) = {
+  // owns the whole Vehicle and points at its Engine; ending engine destroys and frees the whole Vehicle
+}
+
+vehicleOwner : Vehicle move * unique = @
+consume(inner vehicleOwner.engine as dynamic as last)   // vehicleOwner is vacant; nothing is dereferenced
+```
+
+Read `inner vehicleOwner.engine as dynamic as last` from left to right:
+
+- `inner vehicleOwner.engine` names the place `engine` inside the allocation
+  that `vehicleOwner` owns. Without `inner`, `vehicleOwner.engine as last`
+  would move the `engine` member out of the `Vehicle` instead.
+- `as dynamic` records the containment path `Vehicle.engine`.
+- `as last` hands over `vehicleOwner`'s ownership of the whole allocation. The
+  transfer applies to the pointer at the start of the path, never to the
+  member.
+
+`inner` is required whenever a path that forms an owner goes through an
+ordinary member. It tells the two meanings apart, and it matters most when the
+member is itself a pointer:
+
+```zax
+MyType :: type {
+  b : MyInnerType
+  p : MyInnerType * unique
+}
+
+container : MyType * unique = @
+narrowed : MyInnerType * dynamic unique = inner container.b as dynamic as last
+// container's ownership of the whole MyType, pointing at b; container is vacant
+
+second : MyType * unique = @
+taken : MyInnerType * unique = second.p as last
+// moves the pointer member p out; second still owns its MyType
+
+third : MyType * unique = @
+wrong : MyInnerType * dynamic unique = inner third.p as dynamic as last
+// error: the result would point at the pointer member p, so its type would be MyInnerType * unique * dynamic unique
+```
+
+Forming a reference needs no `inner`, because no ownership moves:
+`notify(myCar.engine as dynamic)` lends a dynamic reference to the member.
+
+An interior dynamic owner follows the ordinary owner rules, limited by the
+stance written on its target. Through `consume`'s `Engine move` it may move the
+engine out; the `Vehicle` is destroyed later with a moved-from engine, exactly
+as when a function empties a member through a writable reference. Its other
+rules:
+
+- It cannot drop `dynamic` while it may point inside the allocation, because
+  the containment path is how it finds the allocation to free. It can drop
+  `dynamic` where a proof, an `is allocation root` test, or a
+  `safe<allocation-root>` claim establishes that it points at the root, as
+  [containment paths](containment-paths.md#dropping-a-containment-path)
+  shows. Otherwise, cast outward to the root first:
+  `engine dynamic outer cast Vehicle as move` gives a `Vehicle move * unique`
+  that needs no path, or a vacant pointer, leaving `engine` usable, if the root
+  is not a `Vehicle`.
+- A `strong` dynamic interior pointer can become a dynamic `unique` when it is
+  the only owner and no `weak` pointer remains; see
+  [shared to unique](#shared-to-unique).
+- A dynamic interior `unique` can be handed to another thread without first
+  changing its role, as any `unique` can. The compiler cannot see the whole
+  allocation's type from the pointer, so, as for a
+  [contract owner](contracts.md#owning-a-value-through-a-contract), the
+  program is responsible for making sure that type allows the move.
+- `is allocation root` is false for it.
+- Every `unsafe cast` on it is an error.
+
+Because `consume` owns the whole `Vehicle`, keeping `engine` keeps the whole
+allocation alive, which can be much larger than the parameter type suggests.
 
 ### When the container can be replaced
 
@@ -1784,8 +1905,9 @@ each use while an interior owner lives too long for that.
 
 Every `strong`, `weak`, and `unique shareable` pointer records its target and
 its control block separately, so an interior pointer costs the same as any other
-managed shared pointer. Blockless `unique` stays a single address, which is why
-it cannot be interior.
+managed shared pointer. A blockless `unique` that is not dynamic stays a single
+address, which is why it cannot be interior. A dynamic one also carries its
+containment path.
 
 ## Arenas
 
@@ -2010,6 +2132,8 @@ responsibility.
 | `strong` / `weak` | Local count updates, control-block storage, possible weak-retained block |
 | `strong atomic` / `weak atomic` | Synchronized count and acquisition operations |
 | Interior pointer | Same as its `strong` or `weak` role; managed shared pointers record target and control block separately |
+| Dynamic pointer (`* dynamic`) | The address plus a [containment path](containment-paths.md); its representation is chosen by the compiler and target |
+| Dynamic interior `unique` or owning raw pointer | The ownership of the whole allocation, plus the containment path it needs to find the allocation root |
 | `OpaqueOwner` | Managed relationship plus private type/capability witness; no typed access |
 | `OpaqueObserver` | Nonowning target plus private type/origin witness |
 | `OpaqueReferenceObserver` | Fixed nonowning target plus private type/origin witness |
@@ -2030,12 +2154,19 @@ Representative diagnostics include:
   block;
 - shared-to-unique or shared-to-owning-raw claim failed and produced a vacant
   destination;
-- interior pointer cannot become blockless `unique` or an owning raw pointer;
-- claim to `unique` or an owning raw pointer from a pointer that is not the
-  allocation root;
+- interior pointer cannot become a blockless `unique` or an owning raw pointer
+  that is not dynamic;
+- claim to a `unique` or an owning raw pointer that is not dynamic from a
+  pointer that is not the allocation root;
 - `inner` path crosses a pointer, reference, optional payload, variant
   alternative, dynamic array element, unmanaged overlay, or separate allocation;
-- `inner` from a raw, `unique`, or `unique shareable` root;
+- `inner` from a raw, `unique`, or `unique shareable` root, except a transfer
+  written with `as dynamic as last`;
+- a path that forms an owner through an ordinary member without `inner`;
+- dropping `dynamic` from an owner that points inside an allocation, or any
+  `unsafe cast` on a dynamic owner;
+- a pointer handover whose destination gives the pointed-to value a stance
+  other than its own or `loan`;
 - plain member access used where an owning pointer is required;
 - replacement-tracking interior pointer requires intent acknowledgement;
 - local shared ownership cannot cross this thread boundary;
@@ -2045,7 +2176,7 @@ Representative diagnostics include:
 - opaque owner or observer recovery found another exact type;
 - opaque observer recovery requested a stance or qualifier not present when
   erased (compile error when statically visible; vacant for `OpaqueObserver`,
-  panic for `OpaqueReferenceObserver`);
+  an absent optional reference for `OpaqueReferenceObserver`);
 - unsafe opaque transfer contradicts a statically known type;
 - an opaque reference observer would outlive its fixed target;
 - liveness probing was requested for a nonowning opaque observer;

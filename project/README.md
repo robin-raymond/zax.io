@@ -21,7 +21,7 @@ reading path.
 
 | Field | Value |
 | --- | --- |
-| Active work item | [045: Dynamic pointers and placement information](work/045-dynamic-pointers.md) |
+| Active work item | None; work item `046` is being prepared |
 | Next work number | `046` |
 
 Agents receive either the handoff block or the rehydration block in chat. They

@@ -75,8 +75,7 @@ A type is **union-admissible** when its stored representation can be:
 - abandoned when the union lifetime ends
 
 without invoking or bypassing required construction, destruction, replacement,
-resource disposition, reference binding, ownership accounting, or
-placement-repair work.
+resource disposition, reference binding, or ownership accounting.
 
 This is intentionally narrower than “has bytes” and more precise than the
 overloaded term “trivial.”
@@ -87,7 +86,7 @@ An ordinary aggregate can be union-admissible when:
 
 - every direct stored component is union-admissible;
 - it has no required custom construction, destruction, copy, replacement,
-  ownership, or placement hook; and
+  or ownership hook; and
 - no hidden structural component requires lifecycle maintenance.
 
 Layout padding does not prevent admissibility. Padding belongs to the
@@ -109,7 +108,8 @@ These categories cannot appear even in `union unsafe`:
 - managed `unique`, `unique shareable`, `strong`, `weak`, or atomic pointer
   forms, including interior pointers;
 - callables carrying a bound receiver lifetime;
-- `outer tracked` values, whose hidden placement state requires repair; and
+- dynamic references and managed dynamic pointers, for the same reasons as
+  ordinary references and managed pointers; and
 - any ordinary type whose required lifecycle hooks or recursively contained
   members create the same obligations.
 
@@ -131,6 +131,11 @@ A raw pointer owns no pointee lifetime and performs no release, so its pointer
 value can be passively overwritten and copied. Arbitrary bits do not establish
 a valid address, provenance, alignment, live pointee, or destination Nothing
 representation. Raw pointers are therefore permitted only in `union unsafe`.
+A borrowing raw pointer whose dispatch is `dynamic`, such as
+`Engine loan * dynamic`, is admissible exactly when the same pointer without
+`dynamic` is. Its [containment path](containment-paths.md) is static data, so
+copying or overwriting its bits needs no lifecycle work, although arbitrary
+bits do not describe a valid path any more than they describe a valid address.
 
 An unbound callable may likewise be permitted in `union unsafe` when its
 representation has no receiver-lifetime obligation. Zero-filled or overlaid

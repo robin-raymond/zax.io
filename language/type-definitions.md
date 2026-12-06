@@ -6,7 +6,7 @@
 | Audience | Human developers defining, constructing, composing, or inspecting Zax types |
 | Applies To | Ordinary named and anonymous type definitions and their programmer-visible organization; not a formal grammar or specification |
 | Implementation State | Not established by this repository |
-| Owns | The ordinary type-definition mental model; named and anonymous identity; direct stored shape; type-body storage, behavior, and metadata categories; incomplete self-names, forwards, recursion, completion, and `outer tracked` integration; the position of the type-head `transfer` clause relative to `seal`; explicit member layout with `align`, `reorder`, `reserve`, and `void` |
+| Owns | The ordinary type-definition mental model; named and anonymous identity; direct stored shape; type-body storage, behavior, and metadata categories; incomplete self-names, forwards, recursion, and completion; the rule that a value records nothing about where it is stored; the position of the type-head `transfer` clause relative to `seal`; explicit member layout with `align`, `reorder`, `reserve`, and `void` |
 | Does Not Own | General declaration syntax ([declarations and bindings](declarations-and-bindings.md)); complete lifecycle behavior ([construction, replacement, and destruction](construction-and-destruction.md)); qualifiers ([qualifiers](qualifiers.md)); composition ([Zax composition](composition.md)); structural compatibility ([structural shapes and compatibility](structural-shapes-and-compatibility.md)); [unions](unions.md); or [variants](variants.md) |
 | Source / Provenance | Reviewed legacy type-definition evidence reconciled with current declaration, lifecycle, lifetime, qualifier, composition, structural, callable, union, and variant design |
 
@@ -415,38 +415,19 @@ entry, and `MyEngine` remains one complete contained value.
 Complete publication, projection, forwarding, and role behavior belongs to
 [Zax composition](composition.md).
 
-## `outer tracked` is an explicit type capability
+## A value does not record where it is stored
 
-```zax
-MyTrackedEngine :: type outer tracked {
-  rpm : Integer
-}
+A type's values hold their declared members and nothing that records where
+the value itself is stored. Storing a `MyEngine` inside a `MyCar` adds nothing
+to the `MyEngine`'s bytes, so containment gives construction, copy, move, and
+replacement nothing to set up or repair, and never stops a value from being
+copied or relocated byte for byte.
 
-MyTrackedCar :: type {
-  engine : MyTrackedEngine
-}
-
-recoverMyCar final : (
-  result : MyTrackedCar loan & ?
-)(
-  engine : MyTrackedEngine loan &
-) = {
-  return engine tracked outer cast MyTrackedCar.engine
-}
-```
-
-`outer tracked` permits hidden representation and lifecycle bookkeeping that
-describes the current resident instance's immediate placement. A standalone
-engine and an engine stored at `MyTrackedCar.engine` have different
-relationships.
-
-Construction, copy, move, and replacement establish destination-correct
-tracking. Raw bit relocation is not sufficient. The capability changes shape,
-cost, and compatibility even though its hidden component is not an ordinary
-source-declared member.
-
-Complete outer-cast behavior and costs belong to
-[Zax composition](composition.md#outer-casting-to-an-immediate-container).
+Code holding a reference or pointer to a member reaches the container around
+it through an outer cast, which needs a proof, a `safe<exact-origin>` claim,
+or something the operand carries at run time: a containment path, a contract
+lens's dispatcher, or a managed pointer's control block. Outer casts are
+taught in [Zax containment paths](containment-paths.md).
 
 ## Unions and variants are specialized type definitions
 
@@ -636,9 +617,8 @@ Diagnostics should distinguish:
 - incomplete identity use from a request requiring completed layout;
 - missing or duplicate forward completion;
 - stored member declarations from no-storage definitions;
-- implicit instance-member lookup without `_.`;
-- unavailable generated lifecycle caused by one member path; and
-- hidden `outer tracked` representation from ordinary visible data.
+- implicit instance-member lookup without `_.`; and
+- unavailable generated lifecycle caused by one member path.
 
 ## Source stability and maturity
 

@@ -7,7 +7,7 @@
 | Applies To | Questions about contracts that current design deliberately leaves open |
 | Owns | Preserved direction, representative source, open questions, activation pressure, and retirement criteria for those questions |
 | Does Not Own | Current contract behavior ([Zax contracts](../../language/contracts.md)); roles and fulfillment on types ([composition](../../language/composition.md#abstract-roles-and-explicit-fulfillment)); partials ([Zax partials](../../language/partials.md)) |
-| Source / Provenance | Maintainer direction recorded during work item `042`; open questions and captures recorded during work item `043`, 2026-11-30; owning contract pointers and `dynamic outer cast` promoted, and their remaining questions captured, during work item `044`, 2026-12-02 |
+| Source / Provenance | Maintainer direction recorded during work item `042`; open questions and captures recorded during work item `043`, 2026-11-30; owning contract pointers and `dynamic outer cast` promoted, and their remaining questions captured, during work item `044`, 2026-12-02; static lens recovery and the recovery test settled, and the non-`loan` recovery and static owner questions captured, during work item `045`, 2026-12-05 |
 | Supersedes | The raw input on contracts and dynamic contract values, whose settled questions now live in current design |
 
 ## Why this input exists
@@ -58,65 +58,48 @@ contract reference is not a C++ virtual call.
 Activate when dispatch is implemented, an ABI for contracts is designed, or a
 measured cost needs a layout promise.
 
-## Getting the concrete type back from a static contract lens
+## Recovering a value that is not `loan` from a contract owner
 
-Current design gets the original value back only from a dynamic contract lens,
-with `dynamic outer cast`. A static contract reference has no dispatcher, so
-the cast is an error there:
-
-```zax
-// Current design
-measureAgain final : ()(shape : Drawable readonly loan & static) = {
-  circle : Circle readonly loan & ? = shape dynamic outer cast Circle   // error: shape has no dispatcher
-}
-
-// Illustrative only; no static form exists
-measureOnce final : ()(shape : Drawable readonly loan & static) = {
-  circle : Circle readonly loan & ? = shape static outer cast Circle    // invented
-}
-```
-
-It is possible in principle: every copy of a function with a `& static`
-parameter knows its concrete type, so each copy could decide the cast at
-compile time. Two reasons keep it out for now:
-
-- a conversion that "fails" at compile time is strange. Code built for each
-  concrete type should test the type with compile-time `if` tests, whose
-  untaken branches compile away, rather than cast and check for absence;
-- static owners, such as a `Drawable loan * static unique`, would need a
-  separate compiled copy of the code for each pointer use and each contained
-  contract type. That amount of forked code is the larger concern.
-
-In composition, an outer cast that is proved false is a compile error. A
-static form would have to give absence or vacancy instead, or every copy for
-another type would fail to compile.
-
-Activate when a program needs the concrete type in code built for each type,
-and a generic or a dynamic contract lens cannot express it.
-
-## A test before getting the concrete type back
-
-`dynamic outer cast` has no separate test. The cast's optional or vacant
-result already is the test, at the same cost of one dispatcher check, and an
-owner written `as move` stays usable when the type does not match:
+A contract member is always pinned, so a contract owner's pointed-to value is
+`loan`, and the value recovered from it stays `loan`:
 
 ```zax
 // Current design
+shapeOwner : Drawable loan * dynamic unique = takeShape()
 found : Circle loan * unique = shapeOwner dynamic outer cast Circle as move
-// vacant on a mismatch, and shapeOwner still owns the shape
+consumeCircle(found. as move)      // error: the Circle is loan
+```
 
-// Illustrative only; no such test exists
-if shapeOwner is dynamic outer Circle {
-  circleOwner : Circle loan * unique = shapeOwner dynamic outer cast Circle as last
+A heterogeneous collection of owned shapes cannot recover a `Circle` and move
+it out by value. Carrying a second, hidden stance that applies only after
+recovery was considered and rejected: the pointer's type would not show the
+authority it grants, and it would weaken what `loan` promises.
+
+Activate when a collection of owned values of different types needs elements
+moved out by value after their concrete type is recovered. Any design must
+keep the stance visible in a type.
+
+## Static owners
+
+Static contract owners, such as `Drawable loan * static unique`, and static
+pointers to ordinary types used as owners, do not exist. Owners are stored in
+members, arrays, and collections, and a collection of static owners could hold
+owners for only one concrete type or containment path, which its own type
+could not name. A generic parameter names it.
+
+```zax
+// Illustrative only; static owners do not exist
+keepOne final : ()(shape : Drawable loan * static unique) = {
+}
+
+// Current design: the same need, written as a generic over the typed owner
+keepOne$ final : (Shape : Drawable)()(shape : Shape * unique) = {
 }
 ```
 
-A test would help in two narrow cases: an owner declared `* last`, which can
-only be written `as last` and is left usable only for destruction after a
-failed cast; and code that wants to decide a transfer, based on the type and
-other conditions, before any ownership moves.
-
-Activate when real code needs either case.
+Activate when a function that takes ownership, destroys the value without
+storing it, and needs a copy for each type cannot reasonably be written as a
+generic.
 
 ## Erasing a contract owner into `OpaqueOwner`
 
