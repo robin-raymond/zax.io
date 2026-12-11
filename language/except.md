@@ -581,17 +581,17 @@ A resource becomes enrolled only after its success outcome commits:
 ```zax
 using (
   connection := connect(),
-  grant := acquireGrant(connection) catch failure {
+  permit := acquirePermit(connection) catch failure {
     return
   }
 ) {
-  use(connection, grant)
+  use(connection, permit)
 }
 ```
 
-If grant acquisition fails:
+If permit acquisition fails:
 
-- no `grant` instance is enrolled, disposed, or destroyed;
+- no `permit` instance is enrolled, disposed, or destroyed;
 - previously enrolled `connection` receives ordinary reverse disposal and
   destruction; and
 - the handler transfer continues only after that cleanup.

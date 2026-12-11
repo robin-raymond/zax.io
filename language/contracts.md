@@ -647,7 +647,7 @@ Three things are always true of an owning contract pointer:
   pointed-to value accepts a source with any pointed-to stance, so even a
   pinned `Circle loan * unique` can become a `Drawable loan * dynamic unique`.
 - **The dispatch word comes first after `*`**, then the ownership role, as in
-  `* dynamic unique` or `* dynamic strong atomic`.
+  `* dynamic unique` or `* dynamic strong threaded`.
 
 ```zax
 broken : Drawable * dynamic unique = myCircleOwner.drawing as dynamic as last
@@ -657,12 +657,26 @@ broken : Drawable * dynamic unique = myCircleOwner.drawing as dynamic as last
 Every pointer role that an ordinary pointer has is available for contract
 pointers, all of them `dynamic`: the owners `unique`, `unique shareable`,
 `strong`, and owning raw `move` and `last`; the `weak` observer, which owns
-nothing until a `strong` pointer is acquired from it; and the `atomic` forms.
+nothing until a `strong` pointer is acquired from it; and the `threaded` forms.
 [Pointer ownership roles](pointers-and-arenas.md#pointer-ownership-roles)
-describes each role. The compiler cannot check, from the contract alone,
-whether the original type allows its values to move to another thread. A
-program that moves a contract pointer to another thread, or uses an `atomic`
-contract pointer, is responsible for making sure the original type allows it.
+describes each role.
+
+Nothing in the contract shows whether the original type may move to another
+thread. For an owner that will cross threads, the programmer writes `sendable`
+on the contract member, and the compiler checks the original type when the
+owner is formed, while that type is still known:
+
+```zax
+submitShape final : ()(shape : Drawable loan sendable * dynamic unique) = { ... }
+
+circleOwner : Circle * unique = @
+shapeOwner : Drawable loan sendable * dynamic unique =
+  circleOwner.drawing as dynamic as last       // checked here: the whole Circle is sendable
+submitShape(shapeOwner as move)                 // fine: checked when shapeOwner was formed
+```
+
+The same check covers where the original type's destructor may run. See
+[owners whose type is hidden](threading.md#owners-whose-type-is-hidden).
 
 Besides the role entries, a dispatcher can hold what an owner needs: where the
 original value starts relative to the contract member, and how to destroy and
@@ -914,7 +928,7 @@ sole : Drawable loan * dynamic unique = acquired as last
 // vacant if another strong owner or a weak pointer remains
 ```
 
-On a contract pointer, `is allocation root` asks whether the original value
+On a contract pointer, `->isAllocationRoot()` reports whether the original value
 is the allocation root: true for a `Circle` allocated on its own, false for a
 `Circle` stored as a member of an allocated `Scene`.
 
@@ -1312,7 +1326,7 @@ type's contract fulfill members (see
   `private` member does not count, nor does a nested member inside a `private`
   fulfill member. A member that a
   [partial](partials.md#contract-fulfill-members-in-a-partial) adds does not count
-  either, because a partial's members are visible only in code that grants the
+  either, because a partial's members are visible only in code that exposes the
   partial.
 
 A fulfill member inside an ordinary stored member does not count: if `Car` has
@@ -1662,8 +1676,6 @@ specification, ABI, or compiler lowering. It does not establish:
 - what an `OpaqueOwner` records, besides the interior target, when it erases
   a managed contract owner, and whether recovery from it gives the contract
   owner, the original typed owner, or both;
-- whether moving a contract owner to another thread can be checked against
-  its original type;
 - a way for a fulfill member added by a partial to count toward `satisfies`;
   or
 - default implementations for roles.

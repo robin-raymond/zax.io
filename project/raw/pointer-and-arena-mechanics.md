@@ -24,8 +24,9 @@ Future work must preserve:
 - permanent reference binding;
 - raw, `unique`, `unique shareable`, `strong`, and `weak` pointer roles, with
   interior pointers as ordinary `strong` or `weak` pointers;
-- pointer-layer `atomic` as shared lifetime accounting rather than pointee thread
-  safety;
+- pointer-layer `threaded` as shared lifetime accounting, with the pointee
+  gated rather than made thread-safe by the pointer
+  ([Zax threading](../../language/threading.md));
 - arena-backed dynamic allocation;
 - independent destruction timing, storage recovery, and cycle probing;
 - inline or detached control blocks;
@@ -60,7 +61,8 @@ Current allocation source and transactional failure behavior are defined by
 Future implementation work must decide:
 
 - how allocation records locate detached blocks;
-- and how custom block implementations expose local and atomic shared modes.
+- and how custom block implementations expose local and threaded shared modes,
+  including where a threaded block stores or records its mutex.
 
 Shedding a detached block may recover its allocation. Shedding an inline block
 retires its semantic role but normally cannot recover its bytes without
@@ -269,8 +271,14 @@ bytes := target overhead size of MyValue * strong
   name its environment, `active`, `target`, or `host` (see
   [layout queries name their environment](../../language/compile-time-code.md#layout-queries-name-their-environment)).
   Custom control blocks are considered unlikely and are not its motivation.
-- A `weak count probe` beside the current `strong count probe` may be added if
+- A `->weakCount()` call beside the current `->strongCount()` may be added if
   weak-count observation is needed.
+- `->` now asks about a pointer's control information (see
+  [asking about a pointer with `->`](../../language/pointers-and-arenas.md#asking-about-a-pointer-with--)).
+  The queries above are candidates for `->` calls, such as `p->allocator()`,
+  rather than separate phrases. The rule above carries over: asking a borrowing
+  raw pointer about its allocation needs proof of a known allocation, or
+  `unsafe`.
 
 Activate when arena interfaces, control-block representation, or allocation
 reflection is designed.
@@ -436,7 +444,7 @@ Future work must define:
 - how interior pointers participate;
 - whether custom types expose outgoing strong edges through reflection or
   generated traversal;
-- collector interaction with local versus atomic control blocks;
+- collector interaction with local versus threaded control blocks;
 - concurrent graph mutation;
 - eviction ordering;
 - destructor reentrancy;
@@ -459,66 +467,29 @@ Arenas are not inherently thread-safe. An arena may be thread-confined,
 synchronized, movable under exclusive ownership, or able to queue work to an
 owning thread while resident instances remain separately thread-affine.
 
+Current threading design places values and destructors that must stay on one
+thread in the "rejected" group: a value that reaches one is not `sendable`
+unless its destruction can be scheduled on the right thread
+([Zax threading](../../language/threading.md#three-outcomes-at-a-thread-boundary)).
+Whether an owner's hidden type may move is already decided: the erased owner
+carries `sendable` in its type, checked when the owner is formed.
+
 Future work must define:
 
-- whether ownership may move to another thread;
-- where final destruction may execute;
-- whether the arena itself may receive allocation, release, or teardown on that
-  thread;
-- executor or thread scheduling for affine destruction;
+- how a type or arena declares that it must stay on one thread, with
+  representative source once a concrete case exists, such as a GUI handle or
+  a thread-confined arena;
+- where final destruction may execute, and executor or thread scheduling for
+  such destruction;
 - what happens when scheduling fails;
-- whether control-block arenas may be released from another thread;
-- interaction with cancellation;
-- and which guarantees an atomic pointer actually exposes.
+- whether the arena itself may receive allocation, release, or teardown on
+  another thread;
+- whether control-block arenas may be released from another thread; and
+- interaction with cancellation.
 
-Pointer-layer `atomic` protects shared lifetime accounting only.
-
-### Contract owners hide the type thread transfer would check
-
-Current [contracts](../../language/contracts.md#owning-a-value-through-a-contract)
-allow `atomic` owning contract pointers, and allow moving a contract owner to
-another thread, although the compiler cannot check from the contract whether
-the hidden original type allows its values to move or be destroyed on
-another thread:
-
-```zax
-// Current design
-shapeOwner : Drawable loan * dynamic unique = myCircleOwner.drawing as dynamic as last
-worker.submit(shapeOwner as move)          // Circle's thread rules are not visible through Drawable
-shared : Drawable loan * dynamic strong atomic = inner myAtomicScene.circle.drawing as dynamic
-```
-
-This was a deliberate choice: let thread design tighten it if it proves
-wrong. Possible tightenings include a contract that requires every container
-to allow transfer, or a dispatcher entry that records whether the original
-type allows it. Thread work must decide which, and must not assume the
-compiler already checks contract owners.
-
-A dynamic `unique` or owning raw pointer to an ordinary type that points
-inside an allocation hides the allocation's type in the same way: the pointer
-names only its target's type. Current
-[pointers and arenas](../../language/pointers-and-arenas.md#owners-that-point-inside-an-allocation)
-applies the same rule, making the program responsible:
-
-```zax
-// Current design
-consume final : ()(engine : Engine move * dynamic unique) = {
-  worker.submit(engine as move)   // the whole Vehicle moves to another thread; its thread rules are not visible here
-}
-```
-
-The current rule, programmer responsibility, was kept deliberately until
-thread design takes this up. It is a design pressure, not a settled answer.
-Thread design may reverse it, for these owners and for contract owners alike.
-Options raised:
-
-- forbid handing a dynamic interior owner to another thread until it is cast
-  outward to its root, so that the compiler sees the whole allocation's type;
-- record whether the root type may cross threads in the containment-path data
-  when the owner is formed, and check that record at the transfer.
-
-Whatever thread design chooses should cover both kinds of owner, and should
-update the rule in pointers and arenas and in contracts together.
+Constraint: whatever form this takes must fit the "rejected" outcome, so that a
+value reaching such a resource is not `sendable` until the declaration says
+how destruction is scheduled.
 
 ## Arrays and relocated elements
 

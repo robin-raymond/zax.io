@@ -290,6 +290,38 @@ with the owner's teaching refresh.
 
 - **Provenance:** work item 043 sentence-level reviews, 2026-12-01.
 
+### Older passages found by the work-item 046 reviews
+
+Partial text whose wording 046 changed only from "grant" to "exposure". The
+cold reader flagged the teaching underneath; none was rewritten, because the
+change set was a word substitution. Revisit with the partials owner's teaching
+refresh.
+
+- **`language/partials.md`, "Making a partial visible" and "Partials that use
+  other partials":** "An exposure applies from its position to the end of its
+  block, including nested blocks" seems to conflict with "A partial sees
+  another partial only when its own body exposes it". A reader cannot tell
+  whether a partial declared after an exposure, inside the same namespace,
+  inherits it; no example shows that case.
+- **`language/partials.md`, "A type author splitting their own type" and "Put
+  exposures at the top of a block":** "The type's own declarations still take
+  precedence over an exposed partial's declarations" looks inconsistent with
+  the later example where `FooWide.func` beats `MyFoo.func`; the first rule is
+  about lookup inside the type body, the second about calls outside it, and
+  neither says so. The intent-error rule is stated before its "head of block"
+  exception, and "at the head of their block" does not say whether several
+  opening declarations count.
+- **`language/partials.md`, "Naming a partial before or besides its
+  declaration":** "exact `alias partial`", "injection references", and
+  "included storage" are used before they are explained; the reader needed the
+  modules owner to follow the import-body restriction.
+- **`language/partials.md`, "Partials from another module":** the example's
+  comment states that the partial must be exported, but the member call after
+  it also depends on the member being exported, which is not shown. "A partial
+  crosses module boundaries the way a type does" makes the reader reconstruct
+  the concrete rule.
+- **Provenance:** work item 046 cold-reader review, 2026-12-10.
+
 ### `language/pointers-and-arenas.md`
 
 #### Raw pointers

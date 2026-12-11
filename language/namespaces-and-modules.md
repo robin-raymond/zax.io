@@ -229,7 +229,7 @@ the same name, and that one you may reopen; see
 
 Adding to an imported *type* is a different mechanism. A
 [partial](partials.md) may add functions to a type it cannot reopen, and becomes
-visible only where a scope grants it. Stored members added by a partial reach an
+visible only where a scope exposes it. Stored members added by a partial reach an
 imported type only through an injection body, described below.
 
 ### Self-name shadow permission belongs to one opening
@@ -257,7 +257,7 @@ repeat the permission.
 This modifier is local to the opening:
 
 - it is not a property of the namespace identity;
-- later reopenings do not inherit a general shadow grant;
+- later reopenings do not inherit a general shadowing permission;
 - it does not permit hiding unrelated outer names; and
 - it cannot be applied to a protected namespace.
 

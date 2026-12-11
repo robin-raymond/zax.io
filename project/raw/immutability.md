@@ -67,9 +67,13 @@ Open questions:
 - **Construction and deep immutability.** Construction authority establishes
   `immutable` state, and immutability is deep over direct containment; both
   need re-reading against the path meaning.
-- **Threading.** Data shared across threads as `immutable` must stay
-  unchanged for as long as any thread holds it; this belongs with the
-  threading capture in [safety boundaries](safety.md).
+- **Threading.** Current
+  [threading](../../language/threading.md#immutable-data-shared-without-a-grant)
+  shares `immutable` data without a lock only when it became immutable while
+  exactly one owner held it, so no writable path survives. A held `immutable`
+  path to data that is mutable elsewhere is not `sendable`. This depends on
+  the path meaning above: if follow-up work introduces a "forever" form, it
+  could become another way to show that no writable path survives.
 
 ## A "forever" form
 

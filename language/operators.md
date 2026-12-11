@@ -391,7 +391,7 @@ addBoth final : (
 ```
 
 The operator is still owned by the receiver: it joins `Integer`'s candidates, and
-only where the partial is granted. Protected signatures remain unavailable to
+only where the partial is exposed. Protected signatures remain unavailable to
 partials.
 
 Importing or exactly aliasing a type preserves its receiver-owned operators.
@@ -565,8 +565,8 @@ constraints, result context, and availability requirements fit.
 Preference is not a score. Candidate A dominates B only when A is no worse for
 every comparable receiver/input/result slot and strictly better somewhere.
 Declaration or partial provenance supplies no preference among declarations on
-the receiver: equal or incomparable surviving candidates are ambiguous. A
-granted partial's operators compete with the receiver's own on equal terms.
+the receiver: equal or incomparable surviving candidates are ambiguous. An
+exposed partial's operators compete with the receiver's own on equal terms.
 
 A uniquely best `forbidden`, unsupported generated/default, or otherwise
 unavailable declaration reports an unavailable operation. Selection
@@ -911,9 +911,9 @@ The protected `?` form also returns exactly `Boolean` for:
   ordinary receiver source.
 
 For a weak pointer or weak-capable callable, presence does not prove that strong
-ownership remains open. `liveness probe value` is the protected nonacquiring
-snapshot query. Actual weak-to-strong construction is the operation that pins
-the target.
+ownership remains open. `value->alive()` is the nonacquiring snapshot query; see
+[control information](operator-catalog.md#control-information--). Actual
+weak-to-strong construction is the operation that pins the target.
 
 `binding kind of callback` reports the implementation/receiver mode currently
 installed in receiver-capable callable storage. Complete callable behavior is

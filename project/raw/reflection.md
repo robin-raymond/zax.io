@@ -135,7 +135,7 @@ evaluated. Reflection must distinguish:
 - bound versus unbound implementation;
 - final versus varying storage;
 - static receiver-lifetime capacity;
-- installed unbound, borrowed, unique, strong, atomic, or weak binding kind;
+- installed unbound, borrowed, unique, strong, threaded, or weak binding kind;
 - erased receiver type and qualifications where visibility permits;
 - a receiverless type-call route using the type's Nothing instance;
 - lambda capture receiver identity and declarations; and

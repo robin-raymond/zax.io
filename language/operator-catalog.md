@@ -43,7 +43,8 @@ Zax recognizes:
 | Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=`, `<=>` |
 | Logical | `!`, `&&`, `\|\|`, `^^`, `logical nand`, `logical nor`, `logical xnor` |
 | Bitwise | `~`, `&`, `\|`, `^`, `&~`, phrases, counts, masks, shifts, and rotations |
-| Presence and lifecycle | `?value`, `value.`, `value .= source`, `liveness probe value`, `strong count probe value`, `value is allocation root`, `binding kind of value`, `reset value`, `vacate value`, `unsafe vacate value`, `last value`, `move value`, `take values[range]`, `last values[range]` |
+| Presence and lifecycle | `?value`, `value.`, `value .= source`, `binding kind of value`, `reset value`, `vacate value`, `unsafe vacate value`, `last value`, `move value`, `take values[range]`, `last values[range]` |
+| Control information | `value->name(...)`, such as `owner->strongCount()`, `observer->alive()`, `owner->isAllocationRoot()`, `owner->isNothing()` |
 | Conversion/admission | `as`, `narrowing as`, `from`, `optional from`, `narrowing from`, `unchecked from`, `unsafe from`, `pointer as UPointer` |
 | Container and member navigation | `outer cast`, `dynamic outer cast`, `inner`, `within` |
 | Structural compatibility | `as shape`, `as flattened shape`, `as layout`, `as flattened layout`, safe/unsafe coercive `as`, `anchor` |
@@ -69,7 +70,7 @@ Higher levels bind first:
 | --- | --- | --- |
 | Literal source formation | Adjacent same-declaration payload segments and optional `<\|>` merge | Forms one payload before expression parsing |
 | Enclosed/grouped | Parentheses and recognized circumfix forms | Delimiter-owned |
-| Postfix/delimited | Call, index, member/dereference, post `++`/`--` families | Left-to-right chaining |
+| Postfix/delimited | Call, index, member/dereference, control information `->`, post `++`/`--` families | Left-to-right chaining |
 | Prefix | `?`, `!`, `~`, `~=`, `#...`, pre `++`/`--`, unary arithmetic policies | Separate applications require grouping |
 | Multiplicative | `*`, `/`, `%`, `full precision product`, and accepted policy variants | Left |
 | Additive | `+`, `-`, accepted policy variants, `delta`, `distance` | Left |
@@ -710,9 +711,6 @@ operand domains:
 | `wrapper .= source` / `wrapper .= [{...}]` | Protected binary at assignment precedence | Re-deliver direct or packet construction inputs to an optional payload; return fresh payload access |
 | `variant.name .= source` / `variant.name .= [{...}]` | Protected binary at assignment precedence | Select and reconstruct the named variant payload; return fresh payload access |
 | `variant .= [{...}]` | Protected binary at assignment precedence | Reconstruct absent or one named-present variant state; return wrapper access |
-| `liveness probe value` | Pre-unary phrase at ordinary phrase level | Observe momentary weak-target liveness without acquiring ownership |
-| `strong count probe value` | Pre-unary phrase at ordinary phrase level | Observe the momentary strong-owner count of a managed pointer |
-| `value is allocation root` | Post-unary phrase at ordinary phrase level | Return exactly `Boolean`: whether a pointer currently targets its allocation root |
 | `binding kind of value` | Pre-unary phrase at ordinary phrase level | Report the installed callable target mode |
 | `reset value` | Pre-unary phrase at ordinary phrase level | Leave an optional or variant absent, release a pointer relationship and leave vacancy, or release a callable representation and leave an unavailable function |
 | `vacate value` | Pre-unary phrase at ordinary phrase level | Discard a proved non-owning raw pointer address without disposition and leave vacancy |
@@ -740,9 +738,6 @@ by [construction, replacement, and destruction](construction-and-destruction.md#
 Variant `.=` and reset behavior is defined by [Zax variants](variants.md).
 Pointer `reset` is defined by
 [Zax pointers, allocation, and arenas](pointers-and-arenas.md#resetting-a-pointer).
-`strong count probe` and `is allocation root` are defined by the same owner's
-[presence](pointers-and-arenas.md#presence-and-weak-acquisition) and
-[shared-to-unique](pointers-and-arenas.md#shared-to-unique) sections.
 Pointer `vacate`, function presence/reset, and receiver-presence behavior are
 defined by [Zax Nothing instances](nothing-instances.md).
 
@@ -802,6 +797,45 @@ component, as described above.
 zero-entry construction packet; neither form is an independently overloadable
 operator. Their source boundaries are owned by
 [Zax source structure](source-structure.md#optional-layers-and-empty-construction-packets).
+
+## Control information: `->`
+
+`.` reaches a value. `->` reaches the information Zax keeps *about* a place:
+a pointer's allocation record, its control block, or its containment path, or a
+gated place's governing mutex. A `->` call never reads or writes the value
+itself, although one of them, `->grant(lock)`, returns a path to it after
+checking a lock ([Zax threading](threading.md#taking-a-grant-with-grant)):
+
+```zax
+owner : MyValue * strong = @
+observer : MyValue * weak = owner
+
+owner.refresh()              // . reaches the MyValue
+count := owner->strongCount() // how many strong owners the control block records
+alive := observer->alive()    // whether strong ownership is still open
+```
+
+Readers coming from C or C++ should note the difference: there, `p->x`
+reaches the pointee. In Zax, `p.x` does that, and `p->` calls report on the pointer.
+
+- Every `->` operation is a call, written with parentheses, because each one
+  observes or acts at a moment. A count or liveness answer may be stale as soon
+  as it returns.
+- The language defines which calls exist for each kind of place. Programmer
+  types cannot declare `->` calls. Calling one that a place's type does not
+  support is a compile error.
+- `->` has the precedence of member access. With
+  `holder : MyValue * strong * unique`, `holder->isAllocationRoot()` reports on
+  the outer `unique` pointer, and `holder.->isAllocationRoot()` reports on the
+  inner `strong` pointer that `holder.` reaches.
+- A reference has no `->` of its own: `->` on a reference reports on the
+  referenced place, as `.` reaches the referenced value.
+
+The pointer calls, what they answer, and how a known answer interacts with
+`if compile` are defined by
+[Zax pointers, allocation, and arenas](pointers-and-arenas.md#asking-about-a-pointer-with--).
+Callable bindings answer `->alive()` as defined by
+[Zax lambdas and callable composition](lambdas-and-callable-composition.md).
 
 ## Protected forms
 
@@ -1199,7 +1233,8 @@ Array-specific result and mutation behavior belongs to
 - Legacy `@@` parallel-allocation meaning is superseded. Arena capabilities
   express concurrency requirements.
 - Legacy result split/combine `<-` and `->` are superseded by the protected
-  `>-`, `-<`, and `-<>-` structural mapping family.
+  `>-`, `-<`, and `-<>-` structural mapping family. `->` now reaches
+  [control information](#control-information--).
 - Runtime `<+>` behavior outside current intrinsic arrays remains future
   string/operator work.
 - Exact multiword, reversal, and masked extraction/deposit words remain numeric

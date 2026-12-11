@@ -239,15 +239,8 @@ borrows one fixed place. See
 
 A callable's **binding kind** is the mode currently installed in
 receiver-capable storage: unavailable, unbound, borrowed bound, unique, strong,
-strong atomic, weak, or weak atomic. It is distinct from the static maximum
+strong threaded, weak, or weak threaded. It is distinct from the static maximum
 capacity of the slot.
-
-## Liveness probe
-
-A **liveness probe** is a nonacquiring momentary query asking whether strong
-ownership is open for a weak relationship. Its Boolean result may become stale
-immediately and grants no lifetime proof. Presence `?` separately asks whether
-the immediate pointer, owner, or callable relationship is stored.
 
 ## Compatibility anchor
 
@@ -338,6 +331,22 @@ It may be coallocated with the instance or stored in a separate control-block
 arena. It is distinct from the allocation record available to raw and blockless
 `unique` allocations. See
 [Zax pointers and arenas](pointers-and-arenas.md#object-and-control-block-arenas).
+
+## Concurrent function
+
+A **concurrent function** is declared `concurrent` and may be called on a gated
+value without a grant, because its body uses only atomic values, other
+concurrent functions, and members it grants itself. See
+[Zax threading](threading.md#functions-callable-without-a-grant-concurrent).
+
+## Control information
+
+**Control information** is what Zax keeps about a place rather than in it: a
+pointer's allocation record, control block, or containment path, or a gated
+place's governing mutex. A programmer reads it with `->` calls such as
+`owner->strongCount()` and `observer->alive()`, while `.` reaches the value. See
+[Zax operator catalog](operator-catalog.md#control-information--) and
+[asking about a pointer with `->`](pointers-and-arenas.md#asking-about-a-pointer-with--).
 
 ## Compiler host
 
@@ -721,6 +730,8 @@ exports; for a namespace of your own module, every declaration in it. An
 exported namespace becomes a namespace of your own holding aliases. Exposed
 names collide like written ones, and an exposure is never exported. See
 [Zax namespaces and modules](namespaces-and-modules.md#exposing-an-imports-names).
+A [partial exposure](#partial-exposure), written `Path :: expose partial`,
+makes a partial visible instead.
 
 ## First construction
 
@@ -764,6 +775,15 @@ Labeled results first bind the parameters with exactly their labels, and the
 rest take positions under ordinary call rules. A single result in argument
 position is one expression value, not a forwarded sequence. See
 [Zax function invocation](function-invocation.md#how-forwarded-results-find-their-parameters).
+
+## Gated place, grant, and governing mutex
+
+A **gated place** may be held by several threads, so no thread reads or writes
+it without a lock. A **grant** takes that lock and gives access for as long as
+the granted path lives, as in `entries : & = grant cache`. Each gated place
+has one **governing mutex**, fixed by its declaration: `gated(...)` on a member
+or global, or the control block of a `threaded` pointer. See
+[Zax threading](threading.md#sharing-a-value-gates-and-grants).
 
 ## Generic
 
@@ -1313,10 +1333,18 @@ complete before the callable body begins. See
 ## Partial
 
 A **partial** is a named, add-only contribution of declarations to an existing
-concrete type. Its additions are visible only where a scope grants the partial,
+concrete type. Its additions are visible only where a scope exposes the partial,
 and the type's `seal` clause decides which kinds of addition are allowed. A
 partial's name identifies the contribution; it is not a type. See
 [Zax partials](partials.md).
+
+## Partial exposure
+
+A **partial exposure**, written `Path :: expose partial`, makes one partial's
+additions visible from that point to the end of the enclosing block, including
+nested blocks. Without an exposure, a partial's names are not visible, and its
+candidates take no part in selection. See
+[Zax partials](partials.md#making-a-partial-visible).
 
 ## Partially finished
 
@@ -1363,6 +1391,14 @@ without ending the place itself.
 Place replacement is distinct from changing the contents of the value already
 stored there. See [Zax qualifiers](qualifiers.md) and
 [Zax lifetimes and references](lifetimes-and-references.md#life-path-instance-place-and-resident-instance).
+
+## Poisoned global
+
+A global is **poisoned** when a `threaded` entry point can reach it through
+the functions it calls. The term comes from the "fruit of the poison tree":
+the global is affected by where it is reached from, not by its own
+declaration. A poisoned global must be gated. See
+[Zax threading](threading.md#the-fruit-of-the-poison-tree).
 
 ## Pointee
 
@@ -1487,7 +1523,7 @@ it or claim a currently unavailable all-intrinsic combination.
 Protection preserves predictable primitive behavior and future language
 evolution. A mixed signature containing a custom operand remains extensible.
 Examples include exact `Boolean` logical phrases, scalar arithmetic and
-conversion, pointer queries such as `liveness probe`, and `inner` applied to a
+conversion, `->` calls on pointers such as `->alive()`, and `inner` applied to a
 pointer-rooted member path. See
 [Zax operators](operators.md#protected-intrinsic-domains).
 
@@ -1713,6 +1749,13 @@ A false claim has undefined consequences. Operations whose safety depends on
 something the language does not track use `unsafe` instead. See
 [Zax safety and analysis](safety-and-analysis.md#vouching-for-safety-safe).
 
+## Sendable
+
+A value is **sendable** when everything it reaches is safe to use on another
+thread: state it fully contains, or state that is gated. A parameter declared
+`sendable` accepts only such values, which is how code moves a value to another
+thread. See [Zax threading](threading.md#sending-a-value-sendable).
+
 ## Semantic error
 
 A **semantic error** is source that parses successfully but violates a type,
@@ -1789,7 +1832,7 @@ because no native candidate satisfies the request. See
 ## Shareable unique pointer
 
 A **shareable unique pointer** has exclusive ownership and a dormant control
-block reserved for entry into local or atomic strong/weak ownership.
+block reserved for entry into local or threaded strong/weak ownership.
 
 It is written `T * unique shareable`. See
 [Zax pointers and arenas](pointers-and-arenas.md#shareable-unique-ownership).
@@ -1802,14 +1845,22 @@ strict superset of another's wins. Intrinsic families also use the word for one
 concrete member, such as a 57-bit integer specialization. See
 [Zax generics](generics.md#specializations).
 
+## Threaded
+
+`threaded` marks something several threads use. On a pointer layer, as in
+`MyCache * strong threaded(MyMutex)`, it makes the counts atomic and gates the
+pointee. On a global, it keeps the global gated on every thread. On a
+function, it marks a thread entry point. See [Zax threading](threading.md).
+
 ## Strong and weak pointers
 
 A **strong pointer** participates in shared ownership and keeps its allocation
 root alive. A **weak pointer** observes that ownership without keeping it open.
 
 Weak-to-strong construction may fail and produce an empty strong pointer.
-Pointer-layer `atomic` controls cross-thread lifetime accounting, not pointee
-thread safety. See [Zax pointers and arenas](pointers-and-arenas.md).
+A `threaded` strong or weak pointer may be held by several threads: its counts
+are atomic and its pointee is gated. See
+[Zax pointers and arenas](pointers-and-arenas.md#threaded-shared-ownership).
 
 ## Suggested commitment
 
@@ -2138,14 +2189,6 @@ safe<distinct-element>{
 
 See
 [asking a compiler to verify a claim](safety-and-analysis.md#asking-a-compiler-to-verify-a-claim).
-
-## Visibility grant
-
-A **visibility grant**, written `Path :: expose partial`, makes one partial's
-additions visible from that point to the end of the enclosing block, including
-nested blocks. Without a grant, a partial's names are not visible, and its
-candidates take no part in selection. See
-[Zax partials](partials.md#making-a-partial-visible).
 
 ## Value lifetime
 

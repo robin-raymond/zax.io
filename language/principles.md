@@ -206,6 +206,55 @@ A programmer may deliberately select a more expensive mechanism for safety,
 convenience, or flexibility. The principle requires visibility and choice, not
 minimum cost at all times.
 
+## A cost is declared where it is introduced
+
+> A cost is declared at the source line that introduces it, by the programmer
+> who chose it. A value declared without a costly feature never becomes more
+> expensive because of how other code uses it elsewhere.
+
+The previous principle requires costs to be discoverable. This one places
+them: at the line that introduces them. Without it, a cost chosen in one place
+could quietly spread to every value of a type, and a reader looking at one of
+those values would find nothing in its declaration to explain why it became
+slower.
+
+Threading shows the difference. A `threaded` pointer can point into a member
+that has its own lock. Finding that member's lock takes a pointer that carries
+its path, so the language could either search for possible member locks on
+every grant through every `threaded` pointer, or require the pointer that
+reaches into such a member to carry its path:
+
+```zax
+MyScene :: type {
+  meshLock : MyMutex
+  mainMesh : MyMesh gated(_.meshLock)
+  otherMesh : MyMesh
+}
+
+shared : MyScene * strong threaded(MyMutex) = @
+plain : MyMesh * strong threaded = inner shared.otherMesh                  // no path: grants stay cheap
+block : MyVertexBlock * dynamic strong threaded = inner shared.mainMesh.vertices as dynamic
+// the programmer who reaches into the gated member writes dynamic, and accepts the cost for the path
+```
+
+Zax requires `dynamic`. Searching on every grant would have made each grant
+through `plain`, and through every other `threaded` pointer in the program,
+slower to cover a member lock that only `block` needs.
+
+Other applications:
+
+- a gated global needs no lock until some thread entry point can reach it, so
+  the lock becomes necessary only through the code that starts threads;
+- every lock acquisition is written in source, as `grant` or a lock call, so a
+  reader can find each place a program may wait; and
+- a mutex is stored with an allocation only when its pointer type names one,
+  as in `threaded(MyMutex)`.
+
+When applying the principle, ask which line chose the cost, and whether a
+reader of an unrelated declaration could be surprised by it. If a feature
+would charge every user of a type for something only some uses need, the
+feature should move that cost to those uses, behind a declaration they write.
+
 ## Optimization preserves the programmer-visible operation
 
 > Optimization may remove storage or work only when the programmer-visible

@@ -565,14 +565,16 @@ a binding stores it come in this order:
 2. the access qualifiers and stance of `_`;
 3. the receiver's dispatch, `static` or `dynamic`;
 4. a receiver-lifetime role: `unique`, `strong`, or `weak`;
-5. `atomic`.
+5. `threaded`, with its parentheses when written;
+6. `concurrent` or `granted`, when the function declares how threads may call
+   it.
 
 ```zax
 owningCar final : (result : Car readonly loan & ?)() bound readonly dynamic = { }
-wideSlot : (result : Car readonly loan & ?)() bound readonly dynamic strong atomic
+wideSlot : (result : Car readonly loan & ?)() bound readonly dynamic strong threaded
 ```
 
-This mirrors a pointer type such as `Drawable readonly loan * dynamic strong atomic`:
+This mirrors a pointer type such as `Drawable readonly loan * dynamic strong threaded`:
 the words describing the value come first, then the dispatch, then the
 ownership role.
 
@@ -1347,11 +1349,11 @@ pointee:
 
 ```zax
 sole : MyValue * unique
-shared : MyValue * strong atomic
+shared : MyValue * strong threaded()
 member : Member * weak
 ```
 
-`unique`, `shareable`, `strong`, `weak`, and pointer-layer `atomic`
+`unique`, `shareable`, `strong`, `weak`, and pointer-layer `threaded`
 do not rewrite `MyValue` or `Member` qualifications. Their complete ownership
 and ordering grammar is defined by the pointer owner.
 
@@ -1414,12 +1416,23 @@ terminal forwarding are defined by
 
 Immutable qualification addresses value change, not lifetime, shared backing
 storage, synchronization, safe transfer, allocation, or reference-count safety.
-It may make sharing easier but is not a complete thread-safety guarantee.
+An `immutable` path to a value that is mutable elsewhere only promises that
+nothing changes the value while the path is held, so it does not make the value
+safe to share between threads.
 
-Lifetime management must independently ensure that an instance outlives every
-reference to it. Mutable shared state requires synchronization. An
-`unsafe pliable` path can additionally invalidate assumptions made by other
-aliases and requires particular caution across threads.
+Data that became `immutable` while exactly one owner held it, handed over with
+`as last` while no reference into it was still in use, is different: no
+writable path to it survives, so every thread may read it without a lock. Even
+then, copying or ending a local `strong` member inside it changes a count, and
+counts as a write. [Zax threading](threading.md#immutable-data-shared-without-a-grant)
+describes both rules.
+
+Shared mutable state is reached through a grant, or through `concurrent`
+operations that protect themselves. A grant never adds write access: `readonly`
+and `immutable` keep their meaning on a granted path, as
+[gates and grants](threading.md#sharing-a-value-gates-and-grants) describes.
+An `unsafe pliable` path can change a value that other threads read without a
+lock because it is `immutable`, so they may see it change mid-read.
 
 ## Structural compatibility
 

@@ -6,8 +6,8 @@
 | Audience | Human developers allocating dynamic storage and choosing ownership, sharing, disposition, and pointer-lifetime behavior |
 | Applies To | Declaration-bound allocation, programmer-facing raw and managed pointers, ownership transitions, weak observation, arenas, allocation disposition, control blocks, collection, and cross-thread lifetime accounting; not a formal grammar or ABI |
 | Implementation State | Not established by this repository |
-| Owns | The `@` allocation family and policy enclosure; borrowing and owning raw pointers; tracked borrowers and untracked `* unsafe` pointers; raw pointers near `unique` allocations; stances on pointer layers and pointed-to values; `unique`, `shareable`, `strong`, `weak`, and pointer-layer `atomic` behavior; interior pointers, `inner`, and owners that point inside an allocation; arena-backed dynamic allocation; allocation records; destruction/recovery/collection choices; control-block obligations; pointer `reset` and raw `vacate`; immediate presence, weak liveness probing, `strong count probe`, `is allocation root`, and ownership transitions; `OpaqueOwner`, `OpaqueObserver`, and `OpaqueReferenceObserver`; allocation/pointer costs and diagnostics |
-| Does Not Own | The cohesive Nothing-instance and prepared-access model ([Nothing instances](nothing-instances.md)); general declaration initialization ([declarations and bindings](declarations-and-bindings.md)); constructor and packet behavior ([construction and destruction](construction-and-destruction.md)); complete result mapping ([function invocation](function-invocation.md)); non-owning references and life paths ([lifetimes and references](lifetimes-and-references.md)); complete transfer-stance behavior ([transfer stances](transfer-stances.md)); execution-context construction and replacement ([execution context](execution-context.md)); pointer representation integers ([integers](integers.md)); `unsafe cast` and pointer/integer conversion ([conversions and casts](casting.md)); outer casts, containment paths, and dynamic dispatch on pointers ([containment paths](containment-paths.md)); pointee operation thread safety; or arena API/registration |
+| Owns | The `@` allocation family and policy enclosure; borrowing and owning raw pointers; tracked borrowers and untracked `* unsafe` pointers; raw pointers near `unique` allocations; stances on pointer layers and pointed-to values; `unique`, `shareable`, `strong`, `weak`, and pointer-layer `threaded` behavior, including its forms, conversions, and control-block contents; interior pointers, `inner`, owners that point inside an allocation, and interior pointers through gated members; arena-backed dynamic allocation; allocation records; destruction/recovery/collection choices; control-block obligations; pointer `reset` and raw `vacate`; immediate presence, the pointer questions asked with `->`, and ownership transitions; `OpaqueOwner`, `OpaqueObserver`, and `OpaqueReferenceObserver`; allocation/pointer costs and diagnostics |
+| Does Not Own | The cohesive Nothing-instance and prepared-access model ([Nothing instances](nothing-instances.md)); general declaration initialization ([declarations and bindings](declarations-and-bindings.md)); constructor and packet behavior ([construction and destruction](construction-and-destruction.md)); complete result mapping ([function invocation](function-invocation.md)); non-owning references and life paths ([lifetimes and references](lifetimes-and-references.md)); complete transfer-stance behavior ([transfer stances](transfer-stances.md)); execution-context construction and replacement ([execution context](execution-context.md)); pointer representation integers ([integers](integers.md)); `unsafe cast` and pointer/integer conversion ([conversions and casts](casting.md)); outer casts, containment paths, and dynamic dispatch on pointers ([containment paths](containment-paths.md)); what may cross to another thread, grants, and gated places ([threading](threading.md)); or arena API/registration |
 | Source / Provenance | Legacy pointer, memory-allocation, custom-allocator, strong/weak, handle/hint, context, and `Nothing` evidence reconciled with current declaration, transfer, construction, and lifetime design |
 | Supersedes | Current-purpose portions of the retired root pointer and allocation pages |
 
@@ -837,7 +837,7 @@ not a language or ABI promise.
 
 An allocation record is not an ownership control block. Raw and blockless
 `unique` allocations have the former without the latter. Ownership control
-blocks add dormant shareability, strong and weak accounting, local or atomic
+blocks add dormant shareability, strong and weak accounting, local or threaded
 mode, termination state, and collection metadata.
 
 ### Unique ownership
@@ -886,9 +886,10 @@ nextOwner : MyValue * unique = owner as move
 
 After successful transfer, `owner` is vacant and `nextOwner` owns the path.
 
-Unique ownership does not prove that the pointee's operations are thread-safe.
-It may cross a thread boundary only when the instance and its destruction
-contract permit that movement.
+Unique ownership lets the owner move the value to another thread, but only
+when the value is
+[`sendable`](threading.md#sending-a-value-sendable): everything it reaches
+must be safe to use there.
 
 ### Shareable unique ownership
 
@@ -897,15 +898,17 @@ owner : MyValue * unique shareable
 ```
 
 `shareable` is unique ownership with a reserved, dormant control block. It
-allows the owner to enter local or atomic shared ownership without allocating a
-control block at that transition.
+allows the owner to enter local or threaded shared ownership without allocating
+a control block at that transition.
 
 Ownership is still unique while this form is active:
 
 - no strong peers exist;
 - no weak observers exist;
 - reference-count synchronization is unnecessary; and
-- `atomic` therefore has no separate unique form.
+- `threaded` counting therefore has no separate unique form, although
+  `unique shareable threaded(MyMutex)` reserves room for the mutex a threaded
+  family will need.
 
 A blockless unique owner must explicitly allocate a control block before it can
 become shareable:
@@ -987,7 +990,8 @@ points to, because a copy cannot name an allocation arena.
 without first passing through unique ownership: `unique` for a pointer that
 targets its allocation root, `unique shareable` for an
 [interior pointer](#interior-pointers), or a dynamic `unique` for an interior
-pointer that carries its containment path. Atomic roles cross directly.
+pointer that carries its containment path. [Threaded](#threaded-shared-ownership)
+roles cross directly.
 
 ### Weak observation
 
@@ -1027,23 +1031,25 @@ if ?observer {
   // A weak relationship is stored.
 }
 
-liveNow := liveness probe observer
+liveNow := observer->alive()
 ```
 
-`liveness probe` reports whether strong ownership is open at that instant. It
-does not acquire ownership and may become stale immediately. A failed liveness
-probe is permanent for that ownership lifetime because weak ownership cannot
-resurrect a target.
+`observer->alive()` reports whether strong ownership is open at that instant.
+It does not acquire ownership and may become stale immediately. Once it returns
+`false`, it stays `false` for that allocation, because weak ownership cannot
+bring a target back.
 
-`strong count probe` reports how many strong owners exist at that instant:
+`->strongCount()` reports how many strong owners exist at that instant:
 
 ```zax
-ownersNow := strong count probe observer
+ownersNow := observer->strongCount()
 ```
 
 It is the same kind of snapshot: another owner may appear or release before the
 next statement runs. Use it for diagnostics and heuristics, not as proof that a
-later claim will succeed.
+later claim will succeed. Both are `->` calls, which report on the pointer
+rather than the value it points to; see
+[asking about a pointer with `->`](#asking-about-a-pointer-with--).
 
 Actual acquisition uses ordinary destination-directed `copy`:
 
@@ -1062,9 +1068,138 @@ The operation:
 - produces an empty strong pointer on failure; and
 - pins the target until `owner` releases its strong participation.
 
-For an atomic weak pointer, the liveness decision and strong increment performed
-by actual acquisition are one indivisible ownership operation. A separate
-liveness probe remains only a snapshot.
+A [threaded](#threaded-shared-ownership) weak pointer acquires into the
+matching threaded strong form, as in
+`acquired : MyCache * strong threaded(MyMutex) = sharedObserver` for
+`sharedObserver : MyCache * weak threaded(MyMutex)`. Its liveness decision and
+strong increment are one indivisible ownership operation. A separate
+`->alive()` call remains only a snapshot.
+
+## Asking about a pointer with `->`
+
+`.` reaches the value a pointer points to. A `->` call reports on the pointer itself:
+what it owns, where it points, and what its control block records.
+
+```zax
+owner : MyValue * strong = @
+observer : MyValue * weak = owner
+
+owner.refresh()                       // the MyValue
+owner->strongCount()                  // how many strong owners exist right now
+observer->alive()                     // whether strong ownership is still open
+owner->isAllocationRoot()             // whether owner points at the whole allocation
+observer->isNothing()                 // whether observer is vacant; usually written !?observer
+```
+
+Every `->` operation is a call. Which calls a pointer has depends on its role,
+because each role keeps different information:
+
+| Pointer | What it can answer |
+| --- | --- |
+| Borrowing raw (`*`, `* copy`, `* loan`) | `->isNothing()` |
+| Owning raw (`* move`, `* last`) and `unique` | `->isNothing()`, `->isAllocationRoot()` |
+| `unique shareable` | The same |
+| `strong` and `weak` | The same, plus `->strongCount()` and `->alive()` |
+| `strong threaded` | The same, plus the lock calls below |
+| `weak threaded` | The same as `weak`; to reach the pointee, first acquire a `strong threaded` pointer |
+
+The [type-erased facilities](#type-erased-ownership-and-observation) follow the
+role they erase: `OpaqueOwner weak` answers `->alive()`, while
+`OpaqueObserver` and `OpaqueReferenceObserver` have no ownership to ask about.
+
+A borrowing raw pointer may hold an address whose allocation has ended, so it
+answers nothing about an allocation. Calling a `->` operation that a role does
+not have is a compile error:
+
+```zax
+raw : MyValue * = someValue
+raw->isAllocationRoot()               // error: a borrowing raw pointer has no allocation to ask about
+```
+
+**Two kinds of answer.** Some questions are answered by the pointer's type, and
+some by the pointer's current state:
+
+- **Answered by the type.** A `unique` that is not `dynamic` can never point
+  inside an allocation, so for that type `->isAllocationRoot()` always answers
+  that the pointer targets its allocation root. Such a question may only be
+  tested with `if compile`, because a plain `if` would suggest a run-time test
+  that never happens. Contracts use the same rule for
+  [`is fulfilled`](contracts.md). The answer is about the type, so it gives no
+  information about whether this particular pointer is vacant; test that with
+  `?`.
+- **Answered by the current state.** Everything else is answered at run time.
+  On a vacant pointer, such a question answers "nothing" instead of failing:
+  `->strongCount()` returns `0`, and `->alive()` and `->isAllocationRoot()`
+  return `false`.
+
+```zax
+owner : MyValue * unique = @
+if compile owner->isAllocationRoot() { }    // fine: answered by the type
+if owner->isAllocationRoot() { }            // error: the answer is known while compiling; write if compile
+
+shared : MyValue * strong = someShared
+if shared->isAllocationRoot() { }           // fine: answered at run time; an interior strong pointer may point at a member
+```
+
+Ask whether a pointer is present with `?p`, and whether it is vacant with
+`!?p`. `p->isNothing()` spells out `!?p` as a `->` call, which is mainly
+useful in generic code that lists pointer questions. Lock calls and grants on
+a vacant pointer panic rather than answer; see the next table.
+
+In a generic body, a plain `if` is allowed: the compiler decides the test
+separately for each specialization and removes the branch that cannot run. So
+a programmer can write one test for every owning or shared pointer role:
+
+```zax
+describe$(PointerType : type) final : ()(pointer : PointerType) = {
+  if pointer->isAllocationRoot() {     // decided per specialization, or at run time for strong
+    report("whole allocation")
+  }
+}
+```
+
+**Lock calls on `threaded` strong pointers.** A `strong threaded` pointer also
+offers calls that reach its pointee's governing mutex, described with
+[`threaded` shared ownership](#threaded-shared-ownership). The governing mutex
+is the one the control block holds, except for a `dynamic` pointer whose path
+passes through a member with its own gate: there it is that member's mutex, as
+[interior pointers through gated members](#interior-pointers-through-gated-members)
+describes.
+
+| Call | What it does | `threaded()` | Plain `threaded`, allocation has no mutex | Vacant | Lock held by another thread |
+| --- | --- | --- | --- | --- | --- |
+| `->hasMutex()` | Whether a governing mutex exists | Known from the type: `false` | `false` | `false` | `true` |
+| `->mutex()` | The mutex itself | Compile error | Panic | Panic | Returns it |
+| `->readLock()`, `->writeLock()` | Lock the mutex and return a lock | Compile error | Panic | Panic | Waits, as the mutex type defines |
+| `->tryReadLock()`, `->tryWriteLock()` | Try without waiting; return an optional lock | Compile error | Panic | Panic | Absent when the mutex type would have to wait |
+| `->grant(lock)` | Grant the pointee with a lock already held | Allowed, unchecked: `threaded()` is a `single-mutex` claim | Allowed, unchecked: the allocation was created `threaded()`, under that claim | Panic | Not applicable |
+
+When the allocation does hold a mutex, `->grant(lock)` checks that `lock` came
+from that mutex and panics on a mismatch.
+
+On `threaded(MyMutex)`, `->hasMutex()` is answered by the type, so it needs
+`if compile`, and `->mutex()` returns the `MyMutex` itself. On a plain
+`threaded` pointer, whether a mutex exists is fixed for the allocation's
+lifetime, so testing `->hasMutex()` and then locking cannot race:
+
+```zax
+erased : MyCache * strong threaded = someCache
+
+if ?erased {
+  if erased->hasMutex() {
+    entries : & = grant erased                      // the allocation's own mutex
+  } else {
+    lock := appMutex.writeLock()                    // no mutex is attached: use the caller's own, under the claim
+    entries : & = erased->grant(lock)               // entries cannot outlive lock
+  }
+}
+```
+
+A grant through a vacant pointer panics, or is a compile error when the
+compiler proves the pointer vacant. `p.` performs no run-time vacancy check,
+which keeps ordinary access free and relies on a presence proof instead. A
+grant already runs code to check its lock, so checking vacancy there costs
+almost nothing.
 
 ## Resetting a pointer
 
@@ -1162,30 +1297,63 @@ unsafe vacate uniqueOwner         // error: unique ownership must be released or
 The same applies to `unique shareable`, `strong`, `weak`, and interior
 pointers. `unsafe vacate` cannot corrupt managed ownership accounting.
 
-## Pointer-layer `atomic`
+## Threaded shared ownership
+
+A `strong` or `weak` pointer that several threads may hold is declared
+`threaded`:
 
 ```zax
-owner : MyValue * strong atomic
-observer : MyValue * weak atomic
+cache : MyCache * strong threaded(MyMutex) = @   // the control block also holds a MyMutex
+other := cache                                   // copying the pointer needs no lock
+entries : & = grant cache                        // reaching the MyCache takes the mutex
 ```
 
-`atomic` qualifies the pointer layer. It makes:
+`threaded` qualifies the pointer layer. It makes every operation on the
+control block safe from any thread: strong-count and weak-count changes,
+weak-to-strong acquisition, and ownership closure. Those updates are atomic.
 
-- strong-count changes;
-- weak-count changes;
-- weak-to-strong acquisition; and
-- ownership closure
+It does not make the pointed-to value safe to use from several threads. The
+pointee of a `threaded` pointer is gated: a thread uses it through a grant, as
+immutable data no thread can change, or through `concurrent` operations, as
+[Zax threading](threading.md#sharing-a-value-gates-and-grants) explains. Nor
+does it let several threads replace one pointer variable at once; a pointer
+member shared that way is protected by its container's grant.
 
-safe for the declared cross-thread lifetime-accounting contract.
+The parentheses determine where the pointee's governing mutex comes from:
 
-It does not make `MyValue` operations atomic, synchronized, or data-race safe.
-It also does not necessarily create an atomic cell whose pointer value may be
-concurrently replaced. Atomic pointer-value storage is a separate future
-container concern.
+| Declaration | Control block holds | `->mutex()` |
+| --- | --- | --- |
+| `MyCache * strong threaded(MyMutex)` | A `MyMutex`, sized to its type | Returns the `MyMutex` |
+| `MyCache * strong threaded()` | No mutex: each grant must use the caller's own lock, under a claim | Compile error |
+| `MyCache * strong threaded` | Whichever the allocation was created with; the pointer type does not record which | Returns the mutex through the lock contract, or panics if there is none |
 
-Local weak acquires local strong. Atomic weak acquires atomic strong. Changing
-between local and atomic shared families requires exclusive ownership through
-`unique shareable`.
+`weak` takes the same forms, and a `threaded` weak pointer acquires the
+matching `threaded` strong pointer.
+
+A plain `threaded` pointer accepts either kind of allocation. Converting to a
+form that records more is checked, and gives a vacant pointer when the allocation
+does not match:
+
+```zax
+erased : MyCache * strong threaded = cache               // fine: loses only what the type knew
+typed : MyCache * strong threaded(MyMutex) = erased      // vacant unless the block holds a MyMutex
+loose : MyCache * strong threaded() = erased             // vacant if the block holds any mutex
+```
+
+The last conversion must be checked. Without the check, a pointer to an
+allocation with its own mutex could be granted with a caller's mutex, and two
+mutexes would govern one value.
+
+A threaded control block records whether it holds a mutex and where, so that
+grants through a plain `threaded` pointer can find it. A local `strong` block
+records nothing extra.
+
+Local `weak` acquires local `strong`, and threaded `weak` acquires threaded
+`strong`. Changing between local and threaded families requires exclusive
+ownership through `unique shareable`. A `unique shareable` reserves what its
+declaration specifies, so `MyCache * unique shareable threaded(MyMutex)` reserves
+the mutex in its dormant block and can become `strong threaded(MyMutex)`
+without allocating.
 
 ## Ownership transitions
 
@@ -1257,15 +1425,20 @@ rawOwner = otherRawOwner as last
 ### Shareable unique to shared
 
 ```zax
-prepared : MyValue * unique shareable
-anotherPrepared : MyValue * unique shareable
+prepared : MyValue * unique shareable = @
+anotherPrepared : MyValue * unique shareable = @
+withMutex : MyValue * unique shareable threaded(MyMutex) = @
 
 localShared : MyValue * strong = prepared as last
-atomicShared : MyValue * strong atomic = anotherPrepared as last
+threadedShared : MyValue * strong threaded() = anotherPrepared as last
+guarded : MyValue * strong threaded(MyMutex) = withMutex as last   // the dormant block reserved the mutex
 ```
 
 The unique source becomes vacant. Its reserved block enters the destination's
-local or atomic shared mode.
+local or threaded shared mode. A destination that stores a mutex, such as
+`strong threaded(MyMutex)`, needs a source whose dormant block reserved room
+for that mutex, as `withMutex` did. Otherwise the transfer is an error, and the
+program allocates a new block explicitly, as for a blockless `unique` below.
 
 A blockless `unique` cannot use these ordinary transfers because it has no
 control block:
@@ -1291,7 +1464,7 @@ The claim succeeds only when:
 
 - exactly one strong owner remains;
 - no weak observers remain;
-- an atomic source can claim that state atomically; and
+- a threaded source can claim that state atomically; and
 - for a blockless `unique` or owning raw (`* move` or `* last`) destination
   that is not dynamic, the pointer targets its allocation root.
 
@@ -1329,17 +1502,17 @@ check the conditions that can be checked first. Whether a pointer targets its
 allocation root never races with other threads, so it can be asked directly:
 
 ```zax
-if sharedOwner is allocation root {
+if sharedOwner->isAllocationRoot() {
   plain : MyValue * unique = sharedOwner as last
   // may still fail on remaining owners or observers, but not on root-ness
 }
 ```
 
-`is allocation root` depends only on which place the pointer currently targets.
-A compiler that proves a claim targets an interior place reports an error
-instead of producing a runtime failure. On a
+`->isAllocationRoot()` depends only on which place the pointer currently
+targets. A compiler that proves a claim targets an interior place reports an
+error instead of producing a runtime failure. On a
 [contract owner](contracts.md#changing-an-owners-role), which points at a
-contract member, `is allocation root` asks whether the whole value containing
+contract member, `->isAllocationRoot()` asks whether the whole value containing
 that member is the allocation root: true for a `Circle` allocated on its own,
 false for a `Circle` stored as a member of an allocated `Scene`.
 
@@ -1420,8 +1593,8 @@ exclusive : OpaqueOwner unique
 prepared : OpaqueOwner unique shareable
 shared : OpaqueOwner strong
 observer : OpaqueOwner weak
-atomicShared : OpaqueOwner strong atomic
-atomicObserver : OpaqueOwner weak atomic
+threadedShared : OpaqueOwner strong threaded
+threadedObserver : OpaqueOwner weak threaded
 ```
 
 An ordinary value, reference, borrowed raw pointer, or callable without active
@@ -1448,11 +1621,17 @@ no pointer address or dereference.
 
 `?opaque` reports whether an ownership relationship is stored. For
 `OpaqueOwner weak`, this remains true after strong ownership closes;
-`liveness probe opaque` performs the nonacquiring momentary liveness observation.
+`opaque->alive()` performs the nonacquiring momentary liveness observation.
 Weak-to-strong construction performs the real acquisition.
 
-`copy`, `move`, `last`, reset, weak acquisition, and atomic accounting follow
-their corresponding managed ownership roles. `deep` is unavailable.
+`copy`, `move`, `last`, reset, weak acquisition, and threaded accounting follow
+their corresponding managed ownership roles. `deep` is unavailable. An
+`OpaqueOwner` that will cross to another thread includes `sendable` in its type,
+as in `OpaqueOwner sendable unique`; erasing checks that the original type is
+`sendable`, and a recovery whose destination includes `sendable` gives a vacant
+result when the erased owner did not include it. Erasing a `threaded` owner keeps its mutex
+in the control block, so it is written in the erased form
+`OpaqueOwner strong threaded`.
 
 ### Safe owner recovery
 
@@ -1551,7 +1730,7 @@ taker : MyValue move * = opaque      // error: copy was put in; move was not
 vacancy. `vacate opaque` clears its address without disposition while preserving
 the hidden target type, stance, and qualifiers.
 
-`liveness probe` is unavailable: a raw observation has no ownership mechanism
+`->alive()` is unavailable: a raw observation has no ownership mechanism
 that can answer whether an arbitrary target remains alive.
 
 ### `OpaqueReferenceObserver`
@@ -1565,7 +1744,7 @@ opaque : OpaqueReferenceObserver = typed
 ```
 
 It always binds one fixed place, cannot be vacant, never rebinds, and has no
-`?`, `!`, reset, vacate, or liveness probe. Copying creates another observer of
+`?`, `!`, reset, vacate, or `->alive()`. Copying creates another observer of
 the same place and extends no lifetime.
 
 Direct recovery must state the type, stance, and qualifiers explicitly. It
@@ -1721,8 +1900,8 @@ pointer produces an error rather than silently choosing a different `inner`.
 
 | Root | Result |
 | --- | --- |
-| `strong` or `strong atomic` | The same role, sharing the root's control block and strong count |
-| `weak` or `weak atomic` | The same role, observing without ownership |
+| `strong` or `strong threaded` | The same role, sharing the root's control block and strong count |
+| `weak` or `weak threaded` | The same role, observing without ownership |
 | `unique` or `unique shareable` | Error: a second owner of a uniquely owned allocation. With `as last` and a dynamic result, it is instead a transfer; see [owners that point inside an allocation](#owners-that-point-inside-an-allocation) |
 | Raw | Error: there is no control block to share. An owning raw root with `as last` and a dynamic result is a transfer, as for `unique` |
 
@@ -1743,7 +1922,7 @@ keeps its role and control block:
 
 ```zax
 sameCar : Car * strong = engine outer cast Car.engine     // proved: engine was formed from car above
-// sameCar is allocation root: true
+// sameCar->isAllocationRoot() is true
 
 findCar final : (result : Car * strong)(someEngine : Engine * strong) = {
   return someEngine dynamic outer cast Car   // checked through the control block; vacant if not in a Car
@@ -1784,7 +1963,7 @@ exclusive : Car * unique = sameCar as last   // succeeds if sameCar is now the o
 ```
 
 See [shared to unique](#shared-to-unique) for the complete claim conditions and
-`is allocation root`.
+`->isAllocationRoot()`.
 
 ### Owners that point inside an allocation
 
@@ -1851,7 +2030,7 @@ rules:
 
 - It cannot drop `dynamic` while it may point inside the allocation, because
   the containment path is how it finds the allocation to free. It can drop
-  `dynamic` where a proof, an `is allocation root` test, or a
+  `dynamic` where a proof, an `->isAllocationRoot()` test, or a
   `safe<allocation-root>` claim establishes that it points at the root, as
   [containment paths](containment-paths.md#dropping-a-containment-path)
   shows. Otherwise, cast outward to the root first:
@@ -1861,12 +2040,12 @@ rules:
 - A `strong` dynamic interior pointer can become a dynamic `unique` when it is
   the only owner and no `weak` pointer remains; see
   [shared to unique](#shared-to-unique).
-- A dynamic interior `unique` can be handed to another thread without first
-  changing its role, as any `unique` can. The compiler cannot see the whole
-  allocation's type from the pointer, so, as for a
-  [contract owner](contracts.md#owning-a-value-through-a-contract), the
-  program is responsible for making sure that type allows the move.
-- `is allocation root` is false for it.
+- A dynamic interior `unique` can be handed to another thread when its type
+  includes `sendable`, as in `Engine move sendable * dynamic unique`. The pointer
+  names only `Engine`, so the compiler checks the whole `Vehicle` when the
+  owner is formed, while that type is still known; see
+  [owners whose type is hidden](threading.md#owners-whose-type-is-hidden).
+- `->isAllocationRoot()` is false for it.
 - Every `unsafe cast` on it is an error.
 
 Because `consume` owns the whole `Vehicle`, keeping `engine` keeps the whole
@@ -1900,6 +2079,59 @@ acknowledgement and not `unsafe`. By contrast, a plain
 [member reference](lifetimes-and-references.md#direct-member-references-cross-a-renewal-boundary)
 used after the same replacement is an error, because a reference is checked at
 each use while an interior owner lives too long for that.
+
+### Interior pointers through gated members
+
+A member can have its own gate, as
+[gated members](threading.md#gated-members-and-globals) describes. An interior
+pointer that reaches into such a member must be `dynamic`:
+
+```zax
+MyMesh :: type {
+  vertices : MyVertexBlock
+}
+
+MyScene :: type {
+  meshLock : MyMutex
+  mainMesh : MyMesh gated(_.meshLock)
+  otherMesh : MyMesh
+}
+
+shared : MyScene * strong threaded(MyMutex) = @
+
+plain : MyMesh * strong threaded = inner shared.otherMesh
+other : & = grant plain               // the control block's mutex
+
+block : MyVertexBlock * dynamic strong threaded = inner shared.mainMesh.vertices as dynamic
+vertices : & = grant block            // the path leads to meshLock; the access covers only vertices
+
+wrong : MyVertexBlock * strong threaded = inner shared.mainMesh.vertices
+// error: the path passes through gated mainMesh, so the pointer must be dynamic
+```
+
+`inner` forms a pointer to a member without reading the member, so forming the
+pointer needs no lock. `as dynamic` makes the pointer carry its containment
+path, the chain of members from the allocation root down to the target. The
+lock is taken when the pointer is granted. A grant through a `dynamic` pointer
+reads that path and uses the innermost gate on it, here `meshLock`, and so do
+the pointer's lock calls such as `block->writeLock()` and `block->mutex()`. A
+plain interior pointer carries no path, so it could only use the control
+block's mutex, which would bypass `mainMesh`'s own gate.
+
+Because a plain interior pointer can never lie under a gated member, a grant
+through any plain `threaded` pointer always uses the control block's mutex,
+with no search. A programmer who forms a pointer into a gated member writes
+`dynamic` and accepts the cost of carrying the path; every other `threaded`
+pointer in the program stays as cheap as before.
+
+- Dropping `dynamic` from such a pointer checks the path, and gives a vacant
+  pointer if the path passes through a gated member.
+- Recovering an erased interior pointer from an `OpaqueOwner` as a plain
+  pointer is checked the same way.
+- An interior pointer belongs to the same family as the pointer it came from,
+  so the gates along its path are in effect only in a `threaded` family, and
+  the `dynamic` requirement applies only there. A local `strong` interior
+  pointer into `mainMesh` may be plain.
 
 ### Cost
 
@@ -2002,7 +2234,7 @@ remain future collector work.
 
 `unique` does not participate because no strong ownership graph exists. A
 `unique shareable` allocation may select `Collectable`; its eligibility and
-metadata remain dormant until it enters `strong` or `strong atomic` ownership.
+metadata remain dormant until it enters `strong` or `strong threaded` ownership.
 
 ### Common combinations
 
@@ -2093,33 +2325,31 @@ constrains where its destructor may run.
 
 ## Thread transfer
 
-References do not safely cross thread boundaries.
+Which values may move to another thread is decided by `sendable`, owned by
+[Zax threading](threading.md#sending-a-value-sendable). For pointers it means:
 
-A unique owner may cross by transfer when:
+- **`unique` and owning raw pointers** cross by transfer, as long as nothing
+  outside the value borrows into what they own, and the pointee and its
+  destructor may move to the destination thread.
+- **`threaded` pointers** cross by copy or transfer. Their pointee stays gated
+  on every thread.
+- **Local `strong` and `weak` pointers** do not cross, unless every pointer in
+  the family is fused inside one structure that moves whole. Otherwise, make
+  the family threaded through `unique shareable`:
 
-- no other owner exists by definition;
-- the pointee's affinity permits movement; and
-- final destruction is legal or schedulable on the destination side.
-
-Local shared ownership crosses by using unique as the bridge:
-
-```text
-strong
--> conditional last into unique shareable
--> transfer unique ownership
--> strong atomic
+```zax
+local : MyValue * strong = @
+alone : MyValue * unique shareable = local as last   // vacant unless local was the only owner and no weak remained
+if ?alone {
+  shared : MyValue * strong threaded() = alone as last // may now be shared with other threads
+}
 ```
 
-The first transition requires one strong owner, no weak observers, and an
-allocation-root target. Atomic shared ownership may then operate across threads,
-but the pointee remains subject to its separate data-race and affinity contract.
-
-An owning raw pointer (`* move` or `* last`) may cross by transfer under the
-same pointee-affinity and destruction rules as `unique`, provided no raw
-borrower outlives or races with it. A borrowing raw pointer may cross when
-analysis proves its pointee path, arena, provenance, and thread-affinity
-requirements remain valid. Otherwise the boundary requires narrow unsafe
-responsibility.
+- **References and borrowing raw pointers** that point outside the value being
+  sent do not cross, because nothing keeps their target alive for the other
+  thread. A borrowing pointer that points at something the moving value owns,
+  such as a fused `tail` pointer in a list, moves with its owner; see
+  [isolation](threading.md#isolation).
 
 ## Costs
 
@@ -2130,7 +2360,7 @@ responsibility.
 | `unique` | Exclusive ownership and final disposition; no control block |
 | `unique shareable` | Reserved inline or detached control block |
 | `strong` / `weak` | Local count updates, control-block storage, possible weak-retained block |
-| `strong atomic` / `weak atomic` | Synchronized count and acquisition operations |
+| `strong threaded` / `weak threaded` | Atomic count and acquisition operations; the control block records its mutex, and `threaded(MyMutex)` also stores it |
 | Interior pointer | Same as its `strong` or `weak` role; managed shared pointers record target and control block separately |
 | Dynamic pointer (`* dynamic`) | The address plus a [containment path](containment-paths.md); its representation is chosen by the compiler and target |
 | Dynamic interior `unique` or owning raw pointer | The ownership of the whole allocation, plus the containment path it needs to find the allocation root |
@@ -2171,6 +2401,12 @@ Representative diagnostics include:
 - replacement-tracking interior pointer requires intent acknowledgement;
 - local shared ownership cannot cross this thread boundary;
 - pointee or destructor is thread-affine;
+- conversion to `threaded(MyMutex)` or `threaded()` produced a vacant pointer
+  because the allocation's mutex did not match;
+- interior pointer through a gated member is not `dynamic`;
+- dropping `dynamic` produced a vacant pointer because the path passes through
+  a gated member;
+- a `->` call that the pointer's role or form does not support;
 - object or control-block arena would end while dependent pointers remain;
 - weak acquisition failed and produced an empty strong pointer;
 - opaque owner or observer recovery found another exact type;
@@ -2237,8 +2473,9 @@ history.
 - `strong` and `weak` prove active or observable shared ownership.
 - An interior pointer is an ordinary `strong` or `weak` pointer, so code that
   accepts those roles accepts it without change.
-- `is allocation root` depends only on the pointer's current target.
-- pointer-layer `atomic` states the shared accounting contract.
+- `->isAllocationRoot()` depends only on the pointer's current target.
+- pointer-layer `threaded` states the shared accounting contract, and its
+  parentheses state where the pointee's mutex comes from.
 
 Allocation disposition may remain metadata rather than a pointer qualifier, but
 the allocation site and APIs must expose behavior that changes destruction,
@@ -2273,5 +2510,5 @@ Still deferred:
 - prompt-disposition generic constraints;
 - exact category-specific panic-control syntax;
 - thread-affinity syntax;
-- atomic pointer-value containers; and
+- pointer-value containers that several threads may replace at once; and
 - async cancellation and executor behavior.

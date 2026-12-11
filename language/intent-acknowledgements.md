@@ -225,7 +225,7 @@ copying a diagnostic message.
 | `duplicate-resource-enrollment` | Deliberately enroll a place already known to be enrolled by an earlier `using` entry | [Zax `using`](using.md#repeated-entries-and-aliases) |
 | `repeated-resource-expression` | Deliberately repeat a resource-producing expression as a later `using` entry while preserving every evaluation | [Zax `using`](using.md#repeated-entries-and-aliases) |
 | `same-prefix-literal-join` | Deliberately invoke the same resolved literal declaration twice and join its concrete results rather than merge the payload for one invocation | [Literal source and operators](literal-source-and-operators.md#same-declaration-requires-intent-acknowledgement) |
-| `grant-redirected-selection` | Deliberately place a partial grant partway through a block where it changes which candidate a later valid use selects | [Zax partials](partials.md#put-grants-at-the-top-of-a-block) |
+| `exposure-redirected-selection` | Deliberately place a partial exposure partway through a block where it changes which candidate a later valid use selects | [Zax partials](partials.md#put-exposures-at-the-top-of-a-block) |
 | `injected-partial-exposure` | Deliberately make a partial visible to all of an imported module's source through its injection body | [Zax partials](partials.md#including-a-partial-through-an-import) |
 | `uninvoked-hook-role` | Declare a hook point whose type never invokes one or more of its roles | [Zax partials](partials.md#a-declared-hook-the-type-never-calls) |
 | `application-closed-storage` | Declare a type whose storage may be extended from any module, leaving its layout pending until the application is assembled | [Zax partials](partials.md#storage-from-any-module) |
@@ -646,7 +646,7 @@ affects. Each encloses the declaration that makes the choice:
 ```zax
 useIt final : ()(myFoo : MyFoo writable loan &) = {
   myFoo.func(100)
-  intent<grant-redirected-selection>{
+  intent<exposure-redirected-selection>{
     Module.Tools.FooWide :: expose partial   // later func(100) now selects FooWide's overload
   }
   myFoo.func(100)
@@ -670,8 +670,8 @@ intent<application-closed-storage>{
 }
 ```
 
-`grant-redirected-selection` applies only when the grant is not at the head of
-its block and actually redirects a later use. The other three apply whenever the
+`exposure-redirected-selection` applies only when the exposure is not at the
+head of its block and actually redirects a later use. The other three apply whenever the
 declaration is written, because its consequence falls on code or layouts that
 the author cannot see from that declaration.
 

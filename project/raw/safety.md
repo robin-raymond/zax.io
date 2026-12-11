@@ -7,7 +7,7 @@
 | Applies To | Unresolved safety guarantees, domain categories, and comparative safety input |
 | Owns | Preservation of unresolved guarantee categories, domain-specific safety pressure, and comparison material |
 | Does Not Own | Current safe-subset, proof, unsafe-permission, and contract-evolution behavior ([safety and analysis](../../language/safety-and-analysis.md)); or accepted unsafe syntax |
-| Source / Provenance | Work items `001`, `005`, `006`, `012`, `015`, `020`, `032`, `038` (the rejected warning for members `last` may have taken), and `040` (exclusive access and a provably safe contract); Zax purpose, lifecycle, invocation safety, optional unsafe-access, composition provenance, and general panic-contract pressure |
+| Source / Provenance | Work items `001`, `005`, `006`, `012`, `015`, `020`, `032`, `038` (the rejected warning for members `last` may have taken), `040` (exclusive access and a provably safe contract), and `046` (threading non-guarantees); Zax purpose, lifecycle, invocation safety, optional unsafe-access, composition provenance, and general panic-contract pressure |
 
 Current general behavior has moved to
 [Zax safety and analysis](../../language/safety-and-analysis.md). This file
@@ -457,15 +457,47 @@ messages[3] = fresh()         // and the owner still reaches element 3
 A plain `unique` slice is not enough: `unique` means one owner, not one path,
 and a slice owns nothing.
 
+Current threading routes this case through parallel algorithms that own the
+parallelism and split the array themselves; exclusive views then become a
+convenience for those algorithms' authors rather than something every program
+needs. See [parallel algorithms](parallel-algorithms.md).
+
 ### What a provably safe mode needs
 
 - a switch that forbids `unsafe`;
-- a contract that states what "safe" includes, where data-race freedom is
-  currently missing, because Zax has no `Send`/`Sync` equivalent or
-  exclusivity rule (immutability "is not a complete thread-safety
-  guarantee");
+- a contract that states what "safe" includes. Data-race freedom now has a
+  model: values cross threads only when `sendable`, and shared state is
+  reached through grants ([Zax threading](../../language/threading.md)). The
+  contract must say which threading claims (`fused`, `single-mutex`,
+  `thread-outlives`) a provably safe mode forbids or requires proof for;
 - an explicit statement that defined panics count as safe outcomes, because
   several Zax checks happen at runtime where Rust's happen at compile time.
+
+### Threading non-guarantees
+
+Threading checks liveness and synchronized access. It deliberately does not
+check three things, each of which needs tools rather than a rule:
+
+- **Deadlock across separately taken locks.** One call orders its own locks by
+  address. Locks taken in different statements or functions are not ordered.
+  Possible tools: declared lock levels, ranked mutex types.
+- **Generational correctness.** A handle that outlives the row it names. A
+  type declared `fuse never` records that it names shared state but does not
+  check the generation. Possible tool: a generation-checked handle library
+  type.
+- **Mutational correctness.** A value read under one grant and written back
+  under a later grant may be stale; this is the cross-thread form of case 3
+  above.
+
+  ```zax
+  // grant is current threading syntax; the lint is illustrative
+  angle := (grant shape).angle()            // grant, read, release
+  (grant shape).setAngle(angle + offset)    // grant again: angle may be stale
+  ```
+
+  Possible tooling: a lint when a value read under one grant flows into a
+  write under a later grant of the same mutex, and a lint suggesting one
+  grant when several `grant` calls on one value sit in one scope.
 
 ### The maintainer's position on complexity
 
@@ -475,8 +507,8 @@ tuning performance. The test is that the common path needs few concepts and
 the rest appear only when asked for. Some stance words are needed upfront
 because there is no default, which is a deliberate honesty.
 
-- **Reactivates:** threading work, which the maintainer intends to take up
-  once core aspects of the language are settled.
+- **Reactivates:** a provably safe mode, or tooling for the threading
+  non-guarantees above.
 
 ## Comparative input
 

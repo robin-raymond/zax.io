@@ -367,6 +367,44 @@ others may add to it, and `seal`'s categories stay at the end. What each stance 
 operations, and how `= forbidden` works with it are explained in
 [declaring which transfers a type allows](construction-and-destruction.md#declaring-which-transfers-a-type-allows).
 
+### Values that refer to shared state
+
+A value can look self-contained and still name something other threads use,
+such as an ID for a row in a shared table. Writing `fuse never` marks the type
+as never isolated, so neither its values nor any value containing one can be
+passed to a parameter declared `sendable`:
+
+```zax
+MyEntityId :: type fuse never {
+  value : Integer      // an index into a table that other threads use
+}
+```
+
+`fuse never` comes after `transfer` and before `seal`. It changes nothing
+about the type's layout or operations. A single member can be marked the same
+way, as in `rowIndex fuse never : Integer`, when only that member names shared
+state. What isolation means, and the `fuse` markers on pointer members, are
+described in [Zax threading](threading.md#isolation).
+
+### Gated members
+
+A member that threads lock separately is declared with `gated(...)`, naming
+what governs it:
+
+```zax
+MyScene :: type {
+  meshes : MyMesh[0..] gated(MyMutex)   // stores its own MyMutex beside the member
+  index : MyIndex gated(_.meshes)       // governed by the mutex that governs meshes
+  scratch : MyScratch gated()           // no mutex is attached: each grant must use the caller's own lock
+}
+```
+
+`gated(MyMutexType)` adds a mutex of that type to the type's layout, beside
+the member. `gated(_.meshes)` names another gated member and reuses its mutex,
+and `gated()` names none, so neither adds storage. When gates are in effect, and what each form
+means, are described in
+[gated members and globals](threading.md#gated-members-and-globals).
+
 ## Qualifications follow the actual path
 
 The containing value, each direct member, and every pointer, reference, or

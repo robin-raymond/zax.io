@@ -7,17 +7,25 @@
 | Applies To | Whether a program's acceptance may depend on how much a particular compiler can prove |
 | Owns | The candidate principle, its reasoning, the maintainer's recorded concern, and an example |
 | Does Not Own | Current safety, verification, and contract evolution ([safety and analysis](../../language/safety-and-analysis.md)); the principles catalog ([principles](../../language/principles.md)) |
-| Source / Provenance | Work item `039` (pointer stances), part D, raised by the maintainer while discussing raw-pointer safety; wording revised in work item `041` after verification of claims was designed |
+| Source / Provenance | Work item `039` (pointer stances), part D, raised by the maintainer while discussing raw-pointer safety; wording revised in work item `041` after verification of claims was designed, and in work item `046` to allow compilers to reject code they prove will fail |
 
 ## The candidate principle
 
 Tentative wording:
 
-> Whether source is valid Zax depends only on rules the specification states,
-> and compile-time checks such as `wellformed` answer by those rules alone.
-> Beyond them, a compiler may report a `safe<...>` claim it proves false,
-> which is always an error, and may report claims it can prove, at a level the
-> build chooses. Neither changes what the program means.
+> Whether source is accepted as safe depends only on rules the specification
+> states, and compile-time checks such as `wellformed` answer by those rules
+> alone. A compiler may still reject code it proves wrong: a `safe<...>` claim
+> it proves false, or valid code it proves will certainly fail, such as
+> reaching a defined panic. It may report claims it can prove, at a level the
+> build chooses. None of this changes what correct programs mean.
+
+The rule is asymmetric. Proving something *safe* beyond the specification
+never lets a program omit a claim. Proving an *error* may always be reported
+as an error, even when other compilers cannot see it, because rejecting code
+that would certainly fail never makes a correct program invalid. Current
+[safety and analysis](../../language/safety-and-analysis.md#a-compiler-may-prove-more)
+already teaches both directions.
 
 The specification defines the cases that count as safe. A compiler that can
 prove more still requires the `safe<...>` claim outside those cases:
@@ -36,13 +44,14 @@ safe<distinct-element>{
 
 - Adding safe cases to the specification later keeps existing programs
   compiling.
-- Adding required errors later breaks them.
-- If acceptance depended on each compiler's cleverness, a program could compile
-  with one compiler and fail with another under the same language contract, or
-  a `wellformed` check could choose a different branch.
-- A claim a compiler proves false describes code with undefined behavior, so
-  reporting it as an error protects the program without making acceptance
-  depend on cleverness for valid code.
+- Requiring proofs a compiler cannot make would break programs. This applies
+  to claims, not to proved errors.
+- If acceptance of claim-free code depended on each compiler's cleverness, a
+  program could compile with one compiler and fail with another under the same
+  language contract, or a `wellformed` check could choose a different branch.
+- A claim a compiler proves false describes code with undefined behavior, and
+  code a compiler proves will fail was never correct, so reporting either as
+  an error protects programs without rejecting a correct one.
 
 ## The maintainer's concern, recorded with it
 

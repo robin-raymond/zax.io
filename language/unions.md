@@ -105,8 +105,8 @@ These categories cannot appear even in `union unsafe`:
 - arrays, including arrays using contiguous `Flat` storage;
 - references, whose fixed binding and referent lifetime cannot be overwritten
   as bits;
-- managed `unique`, `unique shareable`, `strong`, `weak`, or atomic pointer
-  forms, including interior pointers;
+- managed `unique`, `unique shareable`, `strong`, `weak`, or `threaded`
+  pointer forms, including interior pointers;
 - callables carrying a bound receiver lifetime;
 - dynamic references and managed dynamic pointers, for the same reasons as
   ordinary references and managed pointers; and

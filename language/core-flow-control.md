@@ -817,10 +817,10 @@ entry test:
 
 ```zax
 while resource := obtainResource() ;; resource.valid() {
-  grant := resource.obtainGrant()
+  permit := resource.obtainPermit()
 
   if needToRedo()
-    goto // destroy grant, then restart with a fresh body scope
+    goto // destroy permit, then restart with a fresh body scope
 }
 ```
 

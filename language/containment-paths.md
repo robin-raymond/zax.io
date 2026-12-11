@@ -581,15 +581,19 @@ plain : Engine readonly loan & = view   // fine: plain holds only the address
   its containment path is then how it finds the allocation to free
   ([interior owners](pointers-and-arenas.md#owners-that-point-inside-an-allocation)).
   It can thin only where it is known to point at its allocation root: the
-  compiler proves it, an `is allocation root` test that the compiler can
+  compiler proves it, an `->isAllocationRoot()` test that the compiler can
   follow established it, or a `safe<allocation-root>` claim vouches for it. A
   false claim has undefined behavior, because the thin owner would free the
-  wrong address. A `strong`, `weak`, or `unique shareable` pointer can always
-  thin, because its control block also leads to the allocation.
+  wrong address. A `strong`, `weak`, or `unique shareable` pointer can thin,
+  because its control block also leads to the allocation. The one exception is
+  a `threaded` pointer whose path passes through a gated member: its grants need
+  the path to find that member's mutex, so thinning it is checked and gives a
+  vacant pointer; see
+  [interior pointers through gated members](pointers-and-arenas.md#interior-pointers-through-gated-members).
 
   ```zax
   consumeWhole final : ()(engine : Engine move * dynamic unique) = {
-    if engine is allocation root {
+    if engine->isAllocationRoot() {
       tested : Engine move * unique = engine as last   // fine: the test established it in this branch
     }
   }
@@ -1107,7 +1111,7 @@ Required diagnostics include:
   type;
 - dropping `dynamic` from a dynamic `unique` or owning raw pointer, or
   converting it to another pointed-to type, unless a proof, an
-  `is allocation root` test, or a `safe<allocation-root>` claim establishes
+  `->isAllocationRoot()` test, or a `safe<allocation-root>` claim establishes
   that it points at its allocation root;
 - any `unsafe cast` on a dynamic owner;
 - a destination for a recovered container whose `final`, `varying`,

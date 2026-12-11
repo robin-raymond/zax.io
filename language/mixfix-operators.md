@@ -70,9 +70,9 @@ operand types affect viability but do not contribute type-defined discovery.
 
 Global mixfix declarations are not permitted. A [partial](partials.md) on the
 receiver type may add a mixfix declaration, visible only where the partial is
-granted. Because a matching mixfix is selected instead of the component
-operations a use would otherwise decompose into, granting such a partial can
-change what an existing `a[b] = c` selects; a grant placed partway through a
+exposed. Because a matching mixfix is selected instead of the component
+operations a use would otherwise decompose into, exposing such a partial can
+change what an existing `a[b] = c` selects; an exposure placed partway through a
 block that does so requires acknowledgement.
 
 ## Declaration model

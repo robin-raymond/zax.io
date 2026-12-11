@@ -903,15 +903,19 @@ the value outlives `stored`. Its declared `last` is a requirement: lending
 
 ## Thread boundary
 
-Ordinary references do not safely cross thread boundaries. A reference does not
-own or synchronize the target path, and the resident instance may be destroyed
-or changed on another thread.
+A reference does not cross to another thread. It neither owns nor locks its
+target, so the target could end, or change, while the other thread uses it. A
+value that holds a reference to something outside itself is therefore not
+[`sendable`](threading.md#sending-a-value-sendable). A borrowing raw pointer
+moves with a value only when it points at something that value owns, as the
+compiler proves or a `fuse` claim states. A local value shared with another
+thread is gated like a global, and the program vouches that it outlives every
+use the other thread makes of it with `safe<thread-outlives>{ ... }`.
 
-Raw pointers may cross when the compiler proves the pointee path, arena,
-provenance, and affinity remain valid; otherwise the boundary requires unsafe
-programmer responsibility. Managed cross-thread ownership uses the applicable
-unique or atomic pointer contract; that still does not make the pointee's
-operations data-race safe.
+Access to shared state is a grant, and a grant borrows from the lock that
+produced it: a grant, or a reference formed through one, that would outlive
+the lock is an ordinary lifetime error, as described for
+[grants](threading.md#rules-every-grant-follows).
 
 ## Costs and guarantees
 

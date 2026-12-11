@@ -30,11 +30,12 @@
 > - Compile-time inputs (`[<constant>]`), constraints and `requires`, and
 >   generic candidate selection:
 >   [Zax generics](language/generics.md).
+> - `lock-free` for `once` values, and `threaded` for exported functions:
+>   [Zax threading](language/threading.md#where-threads-start).
 >
 > The sections below remain deferred: source generation, source and asset
-> inclusion, asynchronous-execution directives, ABI selection, the panic
-> function, and `lock-free` for `once` values. Their spellings and meanings are
-> not accepted.
+> inclusion, asynchronous-execution directives, ABI selection, and the panic
+> function. Their spellings and meanings are not accepted.
 
 ### `execute` directive: source generation
 
@@ -260,22 +261,3 @@ When a panic occurs, the context's panic function is called (`___.panic(...)`). 
 A panic function is called with an enumeration representing the current error code and a code location is passed containing the source location of where a panic condition was triggered.
 
 
-### `lock-free` directive
-
-A `lock-free` directive disables the creation of this safety code around a singleton's instance creation and assumes that construction of a type will happen entirely single threaded without any possibility of multiple threads competing for an singleton's instance creation. Normally, a `once` keyword will automatically generate thread-safe barriers around a singleton's instance construction to ensure only a single instance will ever be constructed of a variable (regardless of the number of threads accessing a variable). However, this adds additional safety overhead that might not always be necessary.
-
-````zax
-MyType :: type {
-    value1 : String
-    value2 : String 
-}
-
-giveMeMyType final : (myType : MyType &)() = {
-    // no thread locking mechanism will surround this code
-    singleton once [<lock-free>] : MyType
-    return singleton
-}
-
-// force initialization globally on startup (which must be single threaded)
-initializeMyType private := giveMeMyType()
-````

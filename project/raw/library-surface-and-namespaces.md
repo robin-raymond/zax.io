@@ -7,7 +7,7 @@
 | Applies To | Public placement of opaque facilities, callable metadata, text identities, and the `Legacy` anchor |
 | Owns | Placement pressure, candidate exposure shapes, activation pressure, and retirement criteria |
 | Does Not Own | The semantics of the named facilities, current name lookup, accepted imports, or scalar ownership |
-| Source / Provenance | Work item `027` promotion review and existing string, pointer, callable, and namespace owners; work item `034` execution-context naming |
+| Source / Provenance | Work item `027` promotion review and existing string, pointer, callable, and namespace owners; work item `034` execution-context naming; work item `046` mutex types and the lock contract |
 
 ## Why this input exists
 
@@ -91,6 +91,29 @@ system type needing a namespace is known. Considerations so far:
 - `Concurrency` is too narrow for a context that holds default arenas; and
 - `System` suggests the operating system and tends to become a catch-all.
 
+## Mutex types and the lock contract
+
+[Zax threading](../../language/threading.md#the-lock-contract) requires any
+mutex type to provide `readLock()`, `writeLock()`, `tryReadLock()`,
+`tryWriteLock()`, lock tokens that record their mutex, and an owning-thread
+record so that a second lock on one thread panics. It does not define any
+mutex type. A library must decide:
+
+- where the contract itself lives, since a plain `threaded` pointer's
+  `->mutex()` returns the mutex through it;
+- which mutex types the standard library offers: an exclusive mutex, a
+  readers-writer mutex, and possibly one that supports switching to a
+  different mutex for programs that need to change locking schemes; and
+- additions beyond the minimum, such as timed locks or upgradeable read locks.
+
+```zax
+// illustrative: names and placement are unsettled
+cache : MyCache * strong threaded(Execution.RwMutex) = @
+entries : & = grant cache
+```
+
+The `Execution` grouping above could hold these alongside the context type.
+
 ## Boundaries
 
 A placement decision must not:
@@ -105,8 +128,8 @@ A placement decision must not:
 ## Activation and retirement
 
 Activate this input when canonical library modules, protected root declarations,
-exact root aliases, callable metadata namespaces, text namespaces, or the
-`Legacy` anchor are reviewed.
+exact root aliases, callable metadata namespaces, text namespaces, the
+`Legacy` anchor, or standard mutex types are reviewed.
 
 Move accepted placement into the namespace/module owner and each affected
 domain owner. Retire this file after every listed declaration has an accepted

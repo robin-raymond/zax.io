@@ -7,7 +7,7 @@
 | Applies To | Cross-file global construction, dependency ordering, circular initialization, `once`, teardown, and concurrency |
 | Owns | Preserved legacy ordering and failure pressure, activation pressure, and retirement criteria |
 | Does Not Own | The current process life-path mental model |
-| Source / Provenance | Former constructor page, removed from the tree and retained in git history; `basics.md`; work item `014` |
+| Source / Provenance | Former constructor page, removed from the tree and retained in git history; `basics.md`; work item `014`; work item `046` (threading: `lock-free`, startup, initialization order) |
 
 ## Current boundary
 
@@ -178,9 +178,9 @@ owns only the shared provider value's global/`once` lifetime pressure.
 
 ## `lock-free` construction pressure
 
-The root legacy compiler-directive page keeps the `lock-free` section and its
-example: a local `once` value whose construction is normally guarded against
-concurrent first use, with `[<lock-free>]` removing that guard:
+The legacy compiler-directive page had a `lock-free` section and this example:
+a local `once` value whose construction is normally guarded against concurrent
+first use, with `[<lock-free>]` removing that guard:
 
 ```zax
 // Legacy evidence; local once values are not current design.
@@ -190,11 +190,42 @@ giveMeMyType final : (myType : MyType &)() = {
 }
 ```
 
-Its meaning is already settled for when `once` values are designed: it is an
-[unchecked-promise directive](../../language/compiler-directives.md#what-a-directive-may-promise)
-promising that construction is never contended, so it needs no separate
-`unsafe` marker, and violating the promise is a data race. Exact attachment and
-whether the guard is a panic-checkable condition remain open.
+Current [threading](../../language/threading.md#once-values-and-startup)
+defines its meaning: the compiler guards a `once` value's construction only
+where a `threaded` entry point can reach it, and `[<lock-free>]` promises that
+a reachable `once` value is still built on one thread. It is an
+[unchecked-promise directive](../../language/compiler-directives.md#what-a-directive-may-promise),
+so violating it is a data race. What remains for `once` value design is its
+exact attachment, and whether the guard is a panic-checkable condition.
+
+## Startup and initialization order
+
+Current threading forbids starting a thread before global construction
+completes: a thread start reachable from a global initializer or a startup
+`once` constructor is a compile error, and one the compiler cannot see panics.
+That leaves the single-thread ordering problem: during startup, one global's
+initializer may call code that reads another global not yet constructed.
+
+```zax
+// illustrative: the ordering rule is unsettled
+settings : MySettings = loadSettings()
+cache : MyCache = MyCache.from(settings)   // fine if settings is constructed first
+
+early : MyLogger = MyLogger.from(late)     // reads late before late is constructed?
+late : MyLoggerConfig = defaultConfig()
+```
+
+Recommended combination, not yet decided:
+
+- construct globals in dependency order found by walking each initializer's
+  call graph for the globals it touches, the same walk threading uses, with a
+  cycle as a compile error; and
+- a runtime "not yet constructed" check, only in code reachable from
+  initializers, for what the walk cannot follow, so that access before
+  construction is a defined panic rather than a read of uninitialized storage.
+
+Constraint: the walk must agree with threading's startup rule, so that no
+initializer-reachable code can start a thread.
 
 ## Activation and retirement
 

@@ -1605,8 +1605,8 @@ fulfills a contract's role, the stored member's dispatch must also match; see
 
 A [partial](partials.md) adds declarations to an existing type from outside
 the type's definition. A type's own body sees a partial only when the body
-explicitly grants it, so the type cannot call functions that other modules'
-partials, or ungranted ones, add. When a type needs partials to take
+explicitly exposes it, so the type cannot call functions that other modules'
+partials, or unexposed ones, add. When a type needs partials to take
 part in one of its operations, such as assignment, it declares a **hook
 point**: a member declared with `partial` whose type has roles. Any number of
 partials can fulfill those roles, and the type's own functions call them
@@ -1679,9 +1679,9 @@ and a [`= forbidden family` fence](#fencing-generated-behavior) blocks the
 type's generated, exposed, adopted, and direct declarations of a name. Neither
 rule applies to declarations that a partial adds:
 
-- A partial's declarations are visible only in scopes that grant the partial
+- A partial's declarations are visible only in scopes that expose the partial
   with `expose partial`. If a type publishes `label` through an `own` member
-  and a granted partial also declares `label`, using `label` outside both the
+  and an exposed partial also declares `label`, using `label` outside both the
   type and the partial is an ambiguity error.
 - A `= forbidden family` fence does not stop a partial from adding a function
   with that name. To stop partials from adding functions at all, the type's
@@ -1702,7 +1702,7 @@ ExtraLabel :: partial Item {
 }
 
 show final : ()(item : Item readonly loan &) = {
-  Module.ExtraLabel :: expose partial   // grants ExtraLabel in this block
+  Module.ExtraLabel :: expose partial   // exposes ExtraLabel in this block
   use(item.label)                // error: ambiguous between Item's published label and ExtraLabel's label
 }
 ```

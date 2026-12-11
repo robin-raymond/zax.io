@@ -615,7 +615,7 @@ A vacant `unique` or `strong` pointer owns nothing. It does not reference-count,
 retain, release, or destroy the Nothing instance.
 
 A weak pointer remains present while it stores a weak relationship, including
-after strong ownership closes. `liveness probe observer` performs the separate
+after strong ownership closes. `observer->alive()` performs the separate
 momentary observation of whether ownership is open; it acquires nothing and may
 become stale immediately. Actual weak-to-strong construction both checks and,
 on success, pins the allocation.

@@ -443,6 +443,29 @@ operations for it.
 
 *Provenance:* work item `038` review, maintainer direction.
 
+### The maintainer's direction on separately named variants
+
+The maintainer considered the Objective-C pattern of two named types for one
+concept, `MutableDictionary` and `Dictionary` (immutable), which Zax might
+express as `Dictionary mutable` and `Dictionary immutable` being completely
+split types. The direction is not to do that:
+
+```zax
+// illustrative: the forms the direction weighs
+table : MutableDictionary immutable     // tolerable: a mutable kind frozen in this place
+table : ImmutableDictionary mutable     // not acceptable: claims mutability the name denies
+```
+
+`immutable` can never become `mutable`, but `mutable` can become `immutable`,
+so a name that promises immutability and a qualifier that grants mutability
+contradict each other, while the reverse only narrows. Raw work on the split
+should therefore focus on how a type can be forced to carry `immutable` by
+declaration, as in the `qualifiers immutable` sketch above, rather than on two
+separately named variants. This does not by itself reject distinct
+representations for the two forms; it rejects naming them as two types.
+
+*Provenance:* maintainer direction recorded during work item `046`.
+
 ## What this input does not decide
 
 This file does not establish:

@@ -80,7 +80,7 @@ raw-pointer `vacate`, which deliberately performs no target disposition.
 
 Replacement first completes the new callable, then dispositions the old
 installed mode, then publishes one complete successor. Unbound and borrowed
-targets release no receiver lifetime; unique, strong, atomic strong, and weak
+targets release no receiver lifetime; unique, strong, threaded strong, and weak
 targets release their applicable ownership or observation relationship. A panic
 leaves the same replacement/reset operation blocked rather than exposing a
 half-updated slot. Complete mode-specific behavior belongs to

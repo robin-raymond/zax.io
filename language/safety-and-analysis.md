@@ -177,6 +177,9 @@ Each category names one fact. The domain owner defines the fact precisely.
 | `not-finished` | A member or value was not finished by an earlier `as last` the compiler cannot rule out | [Transfer stances](transfer-stances.md#members) |
 | `disjoint-storage` | A structural transform's source and destination do not overlap | [Structural shapes](structural-shapes-and-compatibility.md#overlap-is-handled-statically) |
 | `no-mutation-while-held` | Nothing writes a value while an `immutable` path to it is held | [Qualifiers](qualifiers.md#ordinary-promise-strengthening) |
+| `thread-outlives` | A local value shared with another thread outlives every use that thread makes of it | [Threading](threading.md#stack-values) |
+| `single-mutex` | Every grant of a place uses the same mutex; written as a declaration form, below | [Threading](threading.md#gated-members-and-globals) |
+| `fused` | A pointer stays inside the structure that owns it; written as a declaration form, below | [Threading](threading.md#isolation) |
 
 Two categories are about things the language does not track, so they use
 `unsafe<...>{...}`:
@@ -193,6 +196,35 @@ the untracked pointer `* unsafe`. Their owners define them.
 A compiler or vendor may define extension categories with `x-` names, such
 as `safe<x-acme-ring-index>{...}`; see
 [analysis provenance](#analysis-provenance).
+
+### Declaration forms that are claims
+
+Writing `gated()` or `fuse` on a declaration is itself a claim: you make the
+promise by writing the form, and no separate `safe<...>{ }` block is needed.
+These facts concern a declaration rather than any one use, so you write the
+claim on that declaration:
+
+| Declaration form | Category | You vouch that |
+| --- | --- | --- |
+| `gated()` on a member, global, or shared local, or `threaded()` on a global | `single-mutex` | Every grant of this place uses the same mutex |
+| `* strong threaded()` or `* weak threaded()` | `single-mutex` | Every grant of this pointee uses the same mutex |
+| `fuse`, and `fuse inherit` where it applies | `fused` | This pointer points only at what its owner's structure owns, and nothing outside the structure borrows into it |
+
+```zax
+MyList :: type {
+  head fuse : MyNode * last       // claim: head owns the first node, and nothing outside borrows into it
+  tail fuse : MyNode loan *       // claim: tail points at a node this list owns
+  scratch : MyScratch gated()     // claim: callers always grant scratch with the same mutex
+}
+```
+
+Each form still has the other properties of a narrow marker: it names one
+category, attaches to one declaration, and changes only that proof. This
+follows the same reasoning as an
+[unchecked-promise directive](compiler-directives.md#what-a-directive-may-promise),
+which is itself the visible marker of its promise. Where the compiler can
+prove a declaration claim, as pointer tracking often can for `fuse`, it checks
+the claim; a claim proved false is an error, as for every claim.
 
 ### When each category arises
 
@@ -488,7 +520,8 @@ When a check is too tangled to count, simplify it or write `safe<...>`.
 Neither marker is a broad alternate language mode. Every `safe<...>` claim and
 `unsafe` operation:
 
-- uses the literal word `safe` or `unsafe`;
+- uses the literal word `safe` or `unsafe`, or is one of the
+  [declaration forms that are claims](#declaration-forms-that-are-claims);
 - identifies the exact category or operation;
 - encloses or names the affected operation, binding, member, or expression;
 - applies at the narrowest useful source location;
@@ -970,6 +1003,7 @@ The source-validity outcomes are:
 | Selected contract does not require the proof | The code still needs its narrow `safe<...>` claim; one compiler's stronger private proof cannot make omitting it portable or reject the retained claim |
 | Explicitly selected stronger extension proof succeeds | That proof may become canonical, making the unmarked form required and a redundant claim an error for that source |
 | Any compiler proves the claimed fact false | Reject the operation, with or without the claim |
+| A compiler proves that valid code will certainly fail, such as reaching a defined panic | That compiler may reject it, even when other compilers cannot see the failure |
 
 Outer casts are a concrete example. Here `memberReference` is a dynamic
 reference, so both the plain and the checked forms can be written:
@@ -1021,6 +1055,21 @@ the source depend on that compiler's stronger analysis. What the newer compiler
 may do is report that it can prove the site, so the programmer can ask it to
 keep checking; see
 [asking a compiler to verify a claim](#asking-a-compiler-to-verify-a-claim).
+
+The rule runs one way only. When a compiler proves something *safe* beyond what
+the selected contract requires, the source still needs the claim, so that it
+compiles everywhere. When a compiler proves an *error*, it may report it as an
+error, even when other compilers cannot see it and even when the language
+defines that failure as a run-time panic:
+
+```zax
+cache : MyCache * strong threaded(MyMutex)   // vacant here
+entries : & = grant cache                     // a compiler that proves this will panic may reject it
+```
+
+Rejecting code that would certainly fail never makes correct code invalid, so
+programs that one compiler accepts and another rejects in this way were never
+correct.
 
 ### A later or extension contract may require more
 

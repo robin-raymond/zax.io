@@ -47,7 +47,7 @@ MyRequestTracking :: partial ExecutionContext {
 }
 ```
 
-Code that grants the partial can then use it through `___`:
+Code that exposes the partial can then use it through `___`:
 
 ```zax
 handleRequest final : ()() = {
@@ -57,10 +57,10 @@ handleRequest final : ()() = {
 }
 ```
 
-Every thread's context carries `requestId`, but only code that grants
+Every thread's context carries `requestId`, but only code that exposes
 `MyRequestTracking` can name it. Another module can add its own `requestId` in
 its own partial without conflict, because each is visible only where its partial
-is granted.
+is exposed.
 
 The compiler constructs every addition when a thread's context comes online, so
 a context partial establishes its storage with a no-argument `+++` or member
@@ -114,15 +114,16 @@ restartRequests final : ()() = {
 The context's generated copy and `=` include every module's additions. A
 partial may declare its own same-type `=` on `ExecutionContext`. That is legal
 but not recommended: it is ambiguous with the generated `=` wherever the
-partial is granted, and it is not guaranteed to remain permitted.
+partial is exposed, and it is not guaranteed to remain permitted.
 
 The in-place context instance need not be internally synchronized merely because
 the application has several threads. Each thread has its own current context.
-Objects stored in or reached through the context still require whatever
-thread-safety, affinity, and sharing contracts their own use demands.
+Objects stored in or reached through the context still follow the ordinary
+[threading](threading.md) rules: an object another thread also holds is
+reached through a grant.
 
-Async tasks, suspension, migration, inheritance into new threads, and restoration
-of prior context instances remain future concurrency work. Such work must
+Async tasks, suspension, migration, the context a new thread receives, and
+restoration of prior context instances remain future concurrency work. Such work must
 preserve well-defined context changes rather than accidentally using whichever
 thread resumes a task.
 

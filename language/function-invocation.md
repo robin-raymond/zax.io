@@ -1100,6 +1100,26 @@ binding step.
 Reentrant code may observe completed earlier effects. It must not observe a
 fiction that later parameters are already bound.
 
+### Grants written in a call
+
+An argument written `grant place` takes that place's lock for the call. Each
+parameter's declared access determines whether the lock is for reading or
+writing. When one call writes several grants, the caller takes all the locks
+before the callee starts and releases them when the call completes:
+
+```zax
+merge final : ()(into : MyTable writable granted &, from : MyTable readonly granted &) = { ... }
+
+merge(grant left, grant right)   // a write lock for left and a read lock for right, both held for the whole call
+merge(grant left, grant left)    // one mutex: locked once, for writing
+```
+
+A mutex that governs more than one of the places is locked once, at the
+strongest access any of them needs. Different mutexes are locked in order of
+their addresses, not in argument order, so two threads making the same call
+with the arguments swapped cannot deadlock each other. The complete rules
+belong to [Zax threading](threading.md#several-grants-in-one-call).
+
 ## Omitted inputs and defaults
 
 A parameter may declare a default expression:
@@ -2283,9 +2303,9 @@ selecting a predeclared call parameter:
 ```zax
 using (
   resource: myResource:,
-  grant: myGrant: = acquirePair()
+  permit: myPermit: = acquirePair()
 ) {
-  use(myResource, myGrant)
+  use(myResource, myPermit)
 }
 ```
 

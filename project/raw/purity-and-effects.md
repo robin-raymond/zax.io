@@ -7,7 +7,7 @@
 | Applies To | A declared promise that a function has no observable effects, and possible effect tracking beyond it |
 | Owns | Preserved purity and effect-tracking ideas, representative source, activation pressure, and retirement |
 | Does Not Own | Current execution policies, observable effects, or `auto` pre-computation ([compile-time code](../../language/compile-time-code.md#letting-a-function-decide-execution-policies)) |
-| Source / Provenance | Work item `035` compile-time review, maintainer direction |
+| Source / Provenance | Work item `035` compile-time review, maintainer direction; work item `046` (globals reached from threaded code) |
 
 ## Why this input exists
 
@@ -56,8 +56,38 @@ at the cost of changing how every effectful call is written. `pure` is the
 binary form of the same separation. A fuller effect system in that style is
 recorded as a possible extension, not as Zax's intent.
 
+## One effect threading already depends on
+
+Threading checks which globals code reachable from a `threaded` entry point
+touches ([Zax threading](../../language/threading.md#the-fruit-of-the-poison-tree)).
+Within source compiled together, the compiler follows the calls. It cannot
+follow calls it cannot see:
+
+```zax
+// illustrative: how a callable type states the effect is unsettled
+logger : ()(message : String) = pickLogger()   // which function? unknown here
+
+workerMain final : ()() threaded = {
+  logger("started")   // does this touch an ungated global?
+}
+```
+
+Current threading covers callables that flow into an entry point by carrying
+the marking along. What remains open is the general case:
+
+- how a callable type states "touches no ungated globals", so that an indirect
+  call inside threaded code is accepted without seeing the target;
+- whether that is inferred within a module and declared at module boundaries;
+  and
+- whether it is the same mechanism as `pure`, a narrower effect, or a separate
+  marker.
+
+This is a narrow effect, "touches no ungated global", and may be the first
+practical consumer of whatever effect tracking Zax adopts.
+
 ## Activation and retirement
 
 Activate this input when purity, effect checking, memoization, or effect-based
-optimization is reviewed. Move accepted behavior into compile-time, declaration,
+optimization is reviewed, or when threaded code needs indirect calls the
+compiler cannot follow. Move accepted behavior into compile-time, declaration,
 invocation, and diagnostics owners, then retire this file.

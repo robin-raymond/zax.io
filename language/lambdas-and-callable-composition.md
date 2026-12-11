@@ -318,7 +318,7 @@ Four independent choices describe a callable:
 3. A `final` declaration fixes one implementation; a `varying` declaration
    provides replaceable callable storage.
 4. Receiver-capable storage may borrow or retain receiver lifetime through
-   `unique`, `strong`, `strong atomic`, `weak`, or `weak atomic`.
+   `unique`, `strong`, `strong threaded`, `weak`, or `weak threaded`.
 
 Receiver-lifetime words require `bound`: an unbound implementation has no
 receiver lifetime to retain.
@@ -410,9 +410,9 @@ A receiver-capable slot can hold a target requiring no receiver:
 - unbound storage accepts unbound targets;
 - plain bound storage also accepts borrowed-bound targets;
 - `bound unique` additionally accepts a uniquely owned receiver;
-- `bound strong` and `bound strong atomic` additionally accept the corresponding
-  shared receiver; and
-- `bound weak` and `bound weak atomic` additionally accept weak observation.
+- `bound strong` and `bound strong threaded` additionally accept the
+  corresponding shared receiver; and
+- `bound weak` and `bound weak threaded` additionally accept weak observation.
 
 The capacity does not force every target to use it. An unbound target remains
 unbound; a borrowed target remains borrowed; assigning a strong target into a
@@ -442,7 +442,7 @@ wideSlot = engineView.owningCar      // fine: the slot keeps the path beside the
 
 `bound dynamic` combines with the receiver-lifetime words, written in that
 order: `bound dynamic unique`, `bound dynamic strong`, `bound dynamic weak`,
-and their `atomic` forms. Such a slot keeps its receiver exactly as a
+and their `threaded` forms. Such a slot keeps its receiver exactly as a
 `* dynamic unique`, `* dynamic strong`, or `* dynamic weak` pointer would,
 including a receiver that is a member inside a larger allocation. A
 `bound strong` slot carries no containment path unless it is declared
@@ -484,7 +484,7 @@ sharedCallback := [[ value ]] ()() bound strong {
   use(value)
 }
 
-atomicCallback := [[ value ]] ()() bound strong atomic @{ myArena } {
+threadedCallback := [[ value ]] ()() bound strong threaded(MyMutex) @{ myArena } {
   use(value)
 }
 
@@ -499,7 +499,35 @@ Plain `bound` erasure borrows `localCapture`; its lifetime must remain valid.
 Owned forms continue the receiver in arena-backed storage. Omitted allocation
 policy uses the applicable default arena; `@{...}` states nondefault policy.
 
-`atomic` changes ownership accounting, not data-race safety of the receiver.
+`threaded` makes the receiver's ownership accounting safe from any thread. It
+does not make the receiver itself safe to use from several threads: the
+receiver, here the lambda's captures, is gated. A threaded-bound callable is
+called plainly only if it is `concurrent`; otherwise the caller takes the
+receiver's lock for the call:
+
+```zax
+(grant threadedCallback)()       // takes the receiver's mutex for the call
+threadedCallback()               // error: not concurrent; grant it first
+
+ticker := [[ hits ]] ()() bound strong threaded() concurrent {
+  hits.increment()               // hits is an atomic value
+}
+ticker()                         // fine: a concurrent callable needs no grant
+```
+
+`ticker` needs both words because they answer different questions.
+`bound strong threaded()` is about the receiver's ownership: several threads
+may hold `ticker`, so its count must be atomic, and the empty parentheses mean
+that no mutex is attached. `concurrent` is about calls: the body only uses atomic
+values, so calling it needs no lock. Since nothing ever locks `ticker`, the
+missing mutex costs nothing; a plain `bound strong` slot could not be shared
+with another thread at all.
+
+Calling through a `bound weak threaded` slot first acquires a strong receiver,
+as any weak call does. If acquisition fails, the call does nothing, also as any
+weak call does; if it succeeds, the same rule applies, so
+`(grant weakCallback)()` locks the acquired receiver's mutex for the call. See
+[Zax threading](threading.md#shared-callbacks).
 
 ### Inherit a complete prototype
 
@@ -655,24 +683,26 @@ an assigned weak receiver can currently be promoted:
 
 ```zax
 assigned := ?callback
-liveNow := liveness probe callback
+liveNow := callback->alive()
 ```
 
-`liveness probe` returns `Boolean`, performs no acquisition, and grants no
-lifetime proof. It is true for assigned unbound, borrowed, unique, and strong
-targets. For an installed weak target, it reports whether strong ownership is
-open at that instant. The answer may become stale immediately.
+`callback->alive()` reports on the callable's installed binding, not on the
+function it calls; a `->` call reports [control information](operator-catalog.md#control-information--).
+It returns `Boolean`, performs no acquisition, and gives no lifetime proof. It
+is true for assigned unbound, borrowed, unique, and strong targets. For an
+installed weak target, it reports whether strong ownership is open at that
+instant. The answer may become stale immediately.
 
-| Installed binding | `liveness probe` |
+| Installed binding | `callback->alive()` |
 | --- | --- |
 | Unavailable | `false` |
 | Unbound | `true` |
 | Bound borrowed | `true` |
 | Bound unique | `true` |
 | Bound strong | `true` |
-| Bound strong atomic | `true` |
+| Bound strong threaded | `true` |
 | Bound weak | Whether strong ownership is open at this instant |
-| Bound weak atomic | Whether strong ownership is open at this instant |
+| Bound weak threaded | Whether strong ownership is open at this instant |
 
 Actual weak-to-strong construction is the operation that pins a receiver.
 
@@ -692,9 +722,9 @@ Callables.BindingKind :: enum {
   Bound
   BoundUnique
   BoundStrong
-  BoundStrongAtomic
+  BoundStrongThreaded
   BoundWeak
-  BoundWeakAtomic
+  BoundWeakThreaded
 }
 ```
 
@@ -748,7 +778,7 @@ Reset dispositions the active target and restores unavailable state:
 - borrowed clears only the borrow;
 - unique releases the owned receiver;
 - strong releases one participation;
-- strong atomic releases atomically; and
+- strong threaded releases atomically; and
 - weak releases the observation, never the target.
 
 Replacing a varying slot constructs the new callable first, dispositions the
@@ -1240,8 +1270,8 @@ Programmers and tools must expose:
 - direct versus indirect calls;
 - receiver and erased-destructor storage;
 - arena allocation and policy;
-- unique/strong/weak and local/atomic accounting;
-- liveness probes and weak promotion;
+- unique/strong/weak and local/threaded accounting;
+- `->alive()` and weak promotion;
 - composition call sequence and mapping;
 - the calls a per-item chain makes for each item of a pack;
 - the processings a variadic or generic lambda receives, one per count or type

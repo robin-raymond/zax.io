@@ -70,7 +70,8 @@ The full human-facing [Zax language principles](principles.md) catalog guides
 source, APIs, and future concept work. In summary, Zax:
 
 - provides high-level expression without hiding consequential fundamentals;
-- makes meaningful costs visible and selectable;
+- makes meaningful costs visible and selectable, declared where they are
+  introduced;
 - supports explicit policy choices rather than one compulsory policy;
 - favors expressive flexibility that makes programmer intent clear and rejects
   ambiguous source rather than guessing;

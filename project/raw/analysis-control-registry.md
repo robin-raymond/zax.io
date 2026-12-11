@@ -7,7 +7,7 @@
 | Applies To | Discovery, maturity, and history of `safe<...>`, `unsafe<...>`, and panic category identifiers |
 | Owns | The centralized provisional inventory of category names, unnamed category pressure, source occurrences, and disposition state |
 | Does Not Own | The current category list and its teaching ([safety and analysis](../../language/safety-and-analysis.md#current-categories)), accepted panic-control syntax, domain behavior, intent acknowledgements, diagnostic identifiers, or compiler implementation |
-| Source / Provenance | Current conceptual owners, `project/raw/analysis-controls.md`, reached raw safety input, legacy compiler-directive evidence, and work items `028`, `039`, `040`, and `041` |
+| Source / Provenance | Current conceptual owners, `project/raw/analysis-controls.md`, reached raw safety input, legacy compiler-directive evidence, and work items `028`, `039`, `040`, `041`, and `046` |
 
 ## Purpose and reading posture
 
@@ -79,6 +79,9 @@ this ledger records maturity and history.
 | `not-finished` | `safe` | Accepted domain entry (name may be revised) | A member or value was not finished by an `as last` the compiler cannot rule out | [Transfer stances](../../language/transfer-stances.md#members) |
 | `disjoint-storage` | `safe` | Accepted domain entry (name may be revised) | A structural transform's source and destination do not overlap | [Structural shapes](../../language/structural-shapes-and-compatibility.md#overlap-is-handled-statically) |
 | `no-mutation-while-held` | `safe` | Accepted domain entry (name may be revised) | Nothing writes a value while an `immutable` path to it is held | [Qualifiers](../../language/qualifiers.md#ordinary-promise-strengthening) |
+| `thread-outlives` | `safe` | Accepted domain entry (name may be revised) | A local value shared with another thread outlives every use that thread makes of it | [Threading](../../language/threading.md#stack-values) |
+| `single-mutex` | Declaration form | Accepted domain entry (name may be revised) | Every grant of a place uses the same mutex; written as `gated()`, `threaded()` on a global, or `* strong threaded()` | [Threading](../../language/threading.md#gated-members-and-globals), [safety and analysis](../../language/safety-and-analysis.md#declaration-forms-that-are-claims) |
+| `fused` | Declaration form | Accepted domain entry (name may be revised) | A pointer stays inside the structure that owns it; written as `fuse` or `fuse inherit` | [Threading](../../language/threading.md#isolation), [safety and analysis](../../language/safety-and-analysis.md#declaration-forms-that-are-claims) |
 | `opaque-construction` | `unsafe` | Accepted domain entry (name may be revised; place-naming syntax open) | An opaque operation constructs the named empty member or result slot; the member receives no automatic construction | [Construction and destruction](../../language/construction-and-destruction.md#construction-by-an-opaque-operation), [declarations and bindings](../../language/declarations-and-bindings.md#low-level-initialization-belongs-in-a-constructor) |
 | `manual-member-destruction` | `unsafe` | Accepted domain entry (name may be revised) | An opaque operation ends the named member; its automatic destruction does not run | [Construction and destruction](../../language/construction-and-destruction.md#destructor-declarations-and-sequence) |
 | `manual-member-construction` | — | Superseded (032) | Replaced by explicit construction control plus `opaque-construction` | — |
@@ -150,6 +153,17 @@ reporting form.
 Current conceptual and raw owners require independently controllable categories
 for these conditions but have not accepted exact identifiers:
 
+- a grant whose lock comes from a different mutex than the place's governing
+  mutex ([threading](../../language/threading.md#diagnostics));
+- a grant, lock, or `->mutex()` call through a vacant pointer;
+- a lock call or `->mutex()` on a plain `threaded` pointer whose allocation has
+  no mutex;
+- a thread started before global construction completes;
+- a second lock of the same mutex on one thread (required of every mutex type
+  by the lock contract);
+- a global read during startup before its initializer has run, if the
+  recommendation in [global and once lifetimes](global-and-once-lifetimes.md#startup-and-initialization-order)
+  is accepted;
 - required allocation request failure;
 - required fixed-width arithmetic result not representable;
 - required division or remainder with a zero divisor;

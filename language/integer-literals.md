@@ -1037,8 +1037,8 @@ operation.
 - Range failure does not fall through to another candidate.
 - Adding a finite viable overload may introduce a loud ambiguity; source or
   declaration order never breaks it.
-- Granting a [partial](partials.md) that adds a candidate may change an
-  existing `Integer`/`UInteger` preference where the grant applies; partial
+- Exposing a [partial](partials.md) that adds a candidate may change an
+  existing `Integer`/`UInteger` preference where the exposure applies; partial
   provenance does not alter ranking.
 - Contextual construction never repairs a direct ambiguity, selected range
   failure, or unavailable-best operation.

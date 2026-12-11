@@ -170,8 +170,11 @@ Open questions:
 - The exact trigger rules for `safe<pointer-presence>`, including where the
   error lands when a pointer parameter, rather than a reference, receives a
   possibly vacant argument.
-- How raw pointers crossing thread boundaries interact with tracking, together
-  with the threading capture in [safety boundaries](safety.md).
+- How raw pointers crossing thread boundaries interact with tracking. Current
+  [threading](../../language/threading.md#isolation) lets a borrowing pointer
+  count as part of a value only when it stays inside the value's structure,
+  proved by tracking or claimed with `fuse`; follow-up tracking work decides how
+  much of that tracking can prove.
 
 Activation: the follow-up work item on pointer tracking.
 
