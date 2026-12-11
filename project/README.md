@@ -21,8 +21,8 @@ reading path.
 
 | Field | Value |
 | --- | --- |
-| Active work item | [044: Contract ownership and type recovery](work/044-contract-ownership.md) |
-| Next work number | `045` |
+| Active work item | [047: Starting threads](work/047-starting-threads.md) |
+| Next work number | `048` |
 
 Agents receive either the handoff block or the rehydration block in chat. They
 must not proactively read either source file during normal work. Read them only

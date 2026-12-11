@@ -1169,7 +1169,7 @@ if ?owner {
 
 For an owning pointer, `?owner` proves that this pointer currently owns a
 target. For a weak pointer, `?observer` reports that a weak relationship is
-stored even after ownership closes. `liveness probe observer` is the
+stored even after ownership closes. `observer->alive()` is the
 nonacquiring momentary liveness query. Weak-to-strong `copy` performs the actual
 conditional acquisition and pins the target on success.
 
@@ -1185,6 +1185,8 @@ acts on one explicit semantic layer. Complete pointer presence, Nothing
 instances, weak acquisition, and ownership are defined by
 [Zax Nothing instances](nothing-instances.md) and
 [pointers and arenas](pointers-and-arenas.md#presence-and-weak-acquisition).
+Pointer questions such as `->alive()` are described in
+[asking about a pointer with `->`](pointers-and-arenas.md#asking-about-a-pointer-with--).
 
 ### Existing empty-like boxed states remain distinct
 
@@ -1198,7 +1200,7 @@ Optional absence never collapses a boxed type's own empty-like value:
   both layers present.
 
 A present weak callable remains present while its weak binding is installed,
-even when receiver ownership has closed. `liveness probe` asks that separate
+even when receiver ownership has closed. `callback->alive()` answers that separate
 momentary question. Complete callable states and reset behavior belong to
 [Zax lambdas and callable composition](lambdas-and-callable-composition.md#presence-liveness-and-installed-binding-kind).
 

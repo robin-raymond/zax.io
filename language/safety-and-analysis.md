@@ -166,8 +166,9 @@ Each category names one fact. The domain owner defines the fact precisely.
 | `lifetime-escape` | A reference's target outlives its use, where the compiler lost track of where the target came from | [Lifetimes and references](lifetimes-and-references.md) |
 | `unique-raw-borrow` | A raw pointer does not come from inside a `unique` allocation | [Pointers, allocation, and arenas](pointers-and-arenas.md#raw-pointers) |
 | `valid-representation` | These bits are a valid value of this type | [Unions](unions.md#unsafe-union), [floating-point scalars](floating-point-scalars.md) |
-| `exact-origin` | A member reference really came from the named container member | [Composition](composition.md#proved-tracked-and-claimed-outer-casting) |
+| `exact-origin` | A member reference or pointer really refers to a place at the named member path, or the value behind a dynamic reference or contract lens really sits inside a value of the named type | [Containment paths](containment-paths.md#proved-claimed-and-checked), [contracts](contracts.md#without-the-check) |
 | `opaque-type` | An erased owner or observer really holds this type | [Pointers, allocation, and arenas](pointers-and-arenas.md#safe-owner-recovery) |
+| `allocation-root` | A dynamic `unique` or owning raw pointer points at its allocation root, so it can drop its containment path | [Containment paths](containment-paths.md#dropping-a-containment-path) |
 | `partial-instance-access` | Code given an incomplete instance touches only members already constructed | [Construction and destruction](construction-and-destruction.md) |
 | `partial-instance-escape` | Code that receives an incomplete instance does not use it before it is complete | [Construction and destruction](construction-and-destruction.md) |
 | `destruction-path-complete` | Every path through a destructor ended the member | [Construction and destruction](construction-and-destruction.md#destructor-declarations-and-sequence) |
@@ -176,6 +177,9 @@ Each category names one fact. The domain owner defines the fact precisely.
 | `not-finished` | A member or value was not finished by an earlier `as last` the compiler cannot rule out | [Transfer stances](transfer-stances.md#members) |
 | `disjoint-storage` | A structural transform's source and destination do not overlap | [Structural shapes](structural-shapes-and-compatibility.md#overlap-is-handled-statically) |
 | `no-mutation-while-held` | Nothing writes a value while an `immutable` path to it is held | [Qualifiers](qualifiers.md#ordinary-promise-strengthening) |
+| `thread-outlives` | A local value shared with another thread outlives every use that thread makes of it | [Threading](threading.md#stack-values) |
+| `single-mutex` | Every grant of a place uses the same mutex; written as a declaration form, below | [Threading](threading.md#gated-members-and-globals) |
+| `fused` | A pointer stays inside the structure that owns it; written as a declaration form, below | [Threading](threading.md#isolation) |
 
 Two categories are about things the language does not track, so they use
 `unsafe<...>{...}`:
@@ -192,6 +196,35 @@ the untracked pointer `* unsafe`. Their owners define them.
 A compiler or vendor may define extension categories with `x-` names, such
 as `safe<x-acme-ring-index>{...}`; see
 [analysis provenance](#analysis-provenance).
+
+### Declaration forms that are claims
+
+Writing `gated()` or `fuse` on a declaration is itself a claim: you make the
+promise by writing the form, and no separate `safe<...>{ }` block is needed.
+These facts concern a declaration rather than any one use, so you write the
+claim on that declaration:
+
+| Declaration form | Category | You vouch that |
+| --- | --- | --- |
+| `gated()` on a member, global, or shared local, or `threaded()` on a global | `single-mutex` | Every grant of this place uses the same mutex |
+| `* strong threaded()` or `* weak threaded()` | `single-mutex` | Every grant of this pointee uses the same mutex |
+| `fuse`, and `fuse inherit` where it applies | `fused` | This pointer points only at what its owner's structure owns, and nothing outside the structure borrows into it |
+
+```zax
+MyList :: type {
+  head fuse : MyNode * last       // claim: head owns the first node, and nothing outside borrows into it
+  tail fuse : MyNode loan *       // claim: tail points at a node this list owns
+  scratch : MyScratch gated()     // claim: callers always grant scratch with the same mutex
+}
+```
+
+Each form still has the other properties of a narrow marker: it names one
+category, attaches to one declaration, and changes only that proof. This
+follows the same reasoning as an
+[unchecked-promise directive](compiler-directives.md#what-a-directive-may-promise),
+which is itself the visible marker of its promise. Where the compiler can
+prove a declaration claim, as pointer tracking often can for `fuse`, it checks
+the claim; a claim proved false is an error, as for every claim.
 
 ### When each category arises
 
@@ -329,6 +362,17 @@ shows the more common case of passing a possibly vacant pointer to a writer.
 ```zax
 safe<exact-origin>{
   container : Container & = memberReference outer cast Container.member
+}
+```
+
+The same claim skips the run-time type check when getting the value behind a
+dynamic [contract lens](contracts.md#without-the-check) back. Without the
+claim, the cast gives an optional `Circle readonly loan & ?`:
+
+```zax
+// shape : Drawable readonly loan & dynamic
+safe<exact-origin>{
+  circle : Circle readonly loan & = shape dynamic outer cast Circle   // you vouch shape is on a Circle
 }
 ```
 
@@ -476,7 +520,8 @@ When a check is too tangled to count, simplify it or write `safe<...>`.
 Neither marker is a broad alternate language mode. Every `safe<...>` claim and
 `unsafe` operation:
 
-- uses the literal word `safe` or `unsafe`;
+- uses the literal word `safe` or `unsafe`, or is one of the
+  [declaration forms that are claims](#declaration-forms-that-are-claims);
 - identifies the exact category or operation;
 - encloses or names the affected operation, binding, member, or expression;
 - applies at the narrowest useful source location;
@@ -640,10 +685,11 @@ Examples:
 - [optional values](optional-values.md) defines presence and boxed access;
 - [function invocation](function-invocation.md) defines result and parameter
   completion;
-- [composition](composition.md) distinguishes proof-required, tracked checked,
-  and claimed outer casting, defines the receiver-origin proof required for
-  non-optional outer result remapping, and owns `tracked via` and the
-  `exact-origin` claim;
+- [containment paths](containment-paths.md) distinguishes proved, checked,
+  and claimed outer casting and owns the `exact-origin` claim on outer casts;
+- [composition](composition.md) defines the receiver-origin proof required for
+  non-optional outer result remapping, and owns `dynamic via` and the
+  `exact-origin` claim on routes;
 - [transfer stances](transfer-stances.md) defines moved-from and terminal source
   states;
 - integer owners define overflow, narrowing, and required-result behavior; and
@@ -656,7 +702,7 @@ qualifies.
 In particular, an intent acknowledgement cannot authorize a composition
 provenance claim. A `safe<exact-origin>` claim accepts responsibility for an
 unproved relationship at the exact forwarding or outer-cast site. A false
-claim has the consequences defined by the composition operation.
+claim has the consequences defined by the route or outer cast it covers.
 
 ### Union lens validity
 
@@ -867,15 +913,21 @@ nothing, creates no access path, and does not prove liveness. Safe recovery stil
 checks ownership role, origin, and qualification authority:
 
 - owner or pointer recovery can report failure through a vacant typed pointer;
-- reference-observer recovery panics on mismatch because a reference cannot be
-  vacant; and
+- reference-observer recovery reports failure through an optional reference:
+  the observer always holds a target, but the requested type, stance, or
+  qualifiers may not match; and
 - a successful preceding `is type` test supplies the exact type fact to its
-  proven flow path.
+  proven flow path. A successful `opaque is recoverable as MyType readonly loan &`
+  test proves that recovery into that whole destination fits in type, stance,
+  and qualifiers, so a reference-observer recovery into it, or into a
+  narrower destination, is non-optional.
 
 A recovery written inside `safe<opaque-type>{...}` skips the type-witness
-check because the programmer vouches for the type. It cannot recover an erased
-interior target from allocation-root ownership, regain lost qualifications, or
-turn a nonowner into an owner. A known mismatch remains an error; a false
+check because the programmer vouches for the same fact that
+`is recoverable as` proves: recovery into the written destination fits. The
+claim cannot change which target is recovered (an opaque owner that erased an
+allocation root gives back the root, never an interior member of it), regain
+lost qualifications, or turn a nonowner into an owner. A known mismatch remains an error; a false
 claim has undefined consequences. The `is type` test counts as proof only when
 the compiler can follow it; see
 [a check counts only if the compiler can follow it](#a-check-counts-only-if-the-compiler-can-follow-it).
@@ -951,39 +1003,46 @@ The source-validity outcomes are:
 | Selected contract does not require the proof | The code still needs its narrow `safe<...>` claim; one compiler's stronger private proof cannot make omitting it portable or reject the retained claim |
 | Explicitly selected stronger extension proof succeeds | That proof may become canonical, making the unmarked form required and a redundant claim an error for that source |
 | Any compiler proves the claimed fact false | Reject the operation, with or without the claim |
+| A compiler proves that valid code will certainly fail, such as reaching a defined panic | That compiler may reject it, even when other compilers cannot see the failure |
 
-Composition provenance is a concrete example:
+Outer casts are a concrete example. Here `memberReference` is a dynamic
+reference, so both the plain and the checked forms can be written:
 
 ```zax
-proved : Container & =
+proved : Container readonly loan & =
   memberReference outer cast Container.member
 
-deliberatelyTracked : Container & ? =
-  intent<redundant-outer-tracking>{
-    memberReference tracked outer cast Container.member
+deliberatelyChecked : Container readonly loan & ? =
+  intent<redundant-outer-check>{
+    memberReference dynamic outer cast Container
   }
 ```
 
 If the selected contract requires and establishes exact-origin proof at this
-site, plain `outer cast` produces the non-optional result without tracking, while
-retaining a `safe<exact-origin>` claim around it is an error. A deliberately
-retained tracked operation requires `intent<redundant-outer-tracking>`,
-preserving its optional result and potential tracking costs without forcing a
-physical metadata read.
+site, plain `outer cast` produces the non-optional result without a check,
+while retaining a `safe<exact-origin>` claim around it is an error. A
+deliberately retained checked operation requires
+`intent<redundant-outer-check>`, preserving its optional result and the cost
+of the check without forcing the check to run.
 
-Without contract-required proof, plain `outer cast` alone is rejected. The
-programmer may write the optional `tracked outer cast`, or write the plain
-cast inside `safe<exact-origin>{...}` for an unchecked non-optional result,
-even if one compiler privately proves the origin. That private proof cannot
-require the intent category, change the tracked result shape, or reject the
-portable claim. An explicitly selected stronger extension may make plain
-`outer cast` canonical and make tracked use acknowledgement-required. A
-compiler-proved impossible origin rejects the plain and claimed forms; the
-tracked checked form instead produces absence.
+When the selected contract does not prove the origin, the compiler rejects
+plain `outer cast` on its own. The programmer may write `dynamic outer cast`
+for a checked result (an optional reference, or a pointer that may be vacant),
+or write either cast inside `safe<exact-origin>{...}` for an unchecked
+non-optional result. This holds even if one compiler proves the origin on its
+own: that compiler cannot reject the claim as redundant, cannot require
+`intent<redundant-outer-check>`, and cannot change the result type of
+`dynamic outer cast`. If the source selects a stronger extension contract
+whose proof succeeds, plain `outer cast` is accepted alone there, and keeping
+the checked form needs the acknowledgement. When any compiler proves that the
+member is not inside such a container, the plain and claimed forms are
+errors, as for every claim proved false, and the checked form gives an absent
+or vacant result.
 
-The composition owner defines the exact origin proof class and applies the same
+[Zax containment paths](containment-paths.md#what-a-proof-covers) defines the
+exact-origin proof for outer casts. Composition applies the same
 distinction to callable result mapping: plain `via` for a proved non-optional
-outer result, `tracked via` for a checked optional result, and plain `via`
+outer result, `dynamic via` for a checked optional result, and plain `via`
 inside `safe<exact-origin>{...}` for an unproved non-optional result.
 
 ### A compiler may prove more
@@ -996,6 +1055,21 @@ the source depend on that compiler's stronger analysis. What the newer compiler
 may do is report that it can prove the site, so the programmer can ask it to
 keep checking; see
 [asking a compiler to verify a claim](#asking-a-compiler-to-verify-a-claim).
+
+The rule runs one way only. When a compiler proves something *safe* beyond what
+the selected contract requires, the source still needs the claim, so that it
+compiles everywhere. When a compiler proves an *error*, it may report it as an
+error, even when other compilers cannot see it and even when the language
+defines that failure as a run-time panic:
+
+```zax
+cache : MyCache * strong threaded(MyMutex)   // vacant here
+entries : & = grant cache                     // a compiler that proves this will panic may reject it
+```
+
+Rejecting code that would certainly fail never makes correct code invalid, so
+programs that one compiler accepts and another rejects in this way were never
+correct.
 
 ### A later or extension contract may require more
 

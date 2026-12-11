@@ -194,6 +194,23 @@ Two stance words need two `as` keywords:
 result := source as move copy // error: write `as move` or `as copy`
 ```
 
+`as static` and `as dynamic`, which choose how a value is passed as a
+[contract](contracts.md#passing-a-contract-to-a-function), write a dispatch
+choice, not a stance. `as` phrases group from the left, and a later `as`
+phrase replaces an earlier one only when both write a transfer stance, as in
+`source as move as copy`, or both write a dispatch choice. An `as dynamic`
+followed by `as last` gives dynamic dispatch and a `last` transfer together:
+
+```zax
+// myCircleOwner : Circle * unique, and Circle fulfills Drawable through its member drawing
+shapeOwner : Drawable loan * dynamic unique = myCircleOwner.drawing as dynamic as last
+// groups as (myCircleOwner.drawing as dynamic) as last:
+// dynamic dispatch, and a last transfer of myCircleOwner's ownership
+```
+
+[Owning a value through a contract](contracts.md#forming-an-owner) explains
+what the transfer applies to in that form.
+
 A stance can also be written on an expansion of several arguments, such as
 `from items as last`. It then applies to each item separately, as
 [a stance on several items](#a-stance-on-several-items) explains.
@@ -2591,7 +2608,7 @@ the value it points to depends on its kind:
 
 - a `unique` pointer, a `strong` pointer, and a raw pointer declared `move` or
   `last` are owners of the value they point to;
-- a raw `copy` or `loan` pointer holds only an address, so it is a borrower,
+- a raw `copy` or `loan` pointer owns nothing, so it is a borrower,
   and a `weak` pointer becomes an owner only by acquiring a `strong` one.
 
 So the owner rules apply through owning pointers, and the borrower rules
@@ -2615,6 +2632,34 @@ install final : ()(device : MyDevice loan * unique) = {
 
 A pinned value owned by a movable pointer stays at the same address while the
 pointer is handed around.
+
+The same holds for every pointed-to stance: whenever an owning pointer is
+moved, or a borrowing pointer is copied, to the same target, the new pointer
+keeps the pointed-to value's stance or makes that stance `loan`. Moving or
+copying a pointer moves or copies the handle, not the pointed-to value, so the
+value keeps exactly the stance it was given, as it would through a reference. That differs from passing
+a value by value, which builds a new value whose stance comes from its own
+declaration:
+
+```zax
+owner : MyValue move * unique = @
+next : MyValue move * unique = owner as last     // fine: the same stance
+pinnedOwner : MyValue loan * unique = next as last   // fine: any stance can become loan
+copyOwner : MyValue * unique = pinnedOwner as last   // error: the MyValue was made loan; it cannot become copy
+```
+
+By contrast, passing by value, as `func3(myType2 as last)` does in
+[locals and members](#locals-and-members), builds a fresh value in the
+parameter, and `func3`'s parameter declaration sets that new value's stance.
+
+Recovering a container through a pointer or reference that carries a
+containment path follows the same rule, place by place, as
+[containment paths](containment-paths.md#transfer-stances) explains.
+
+An owning pointer to a [contract](contracts.md#owning-a-value-through-a-contract)
+always pins what it points to: the programmer writes `loan` on the pointed-to
+contract member, as in `Drawable loan * dynamic unique`, because a contract
+member can never leave its container. The pointer itself can still be moved.
 
 Allocation, how ownership passes between pointer kinds, the one rule that
 applies only to raw pointers, borrowing through `p.`, and why a `unique`

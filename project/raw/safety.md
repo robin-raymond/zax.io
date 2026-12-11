@@ -7,7 +7,7 @@
 | Applies To | Unresolved safety guarantees, domain categories, and comparative safety input |
 | Owns | Preservation of unresolved guarantee categories, domain-specific safety pressure, and comparison material |
 | Does Not Own | Current safe-subset, proof, unsafe-permission, and contract-evolution behavior ([safety and analysis](../../language/safety-and-analysis.md)); or accepted unsafe syntax |
-| Source / Provenance | Work items `001`, `005`, `006`, `012`, `015`, `020`, `032`, `038` (the rejected warning for members `last` may have taken), and `040` (exclusive access and a provably safe contract); Zax purpose, lifecycle, invocation safety, optional unsafe-access, composition provenance, and general panic-contract pressure |
+| Source / Provenance | Work items `001`, `005`, `006`, `012`, `015`, `020`, `032`, `038` (the rejected warning for members `last` may have taken), `040` (exclusive access and a provably safe contract), and `046` (threading non-guarantees); Zax purpose, lifecycle, invocation safety, optional unsafe-access, composition provenance, and general panic-contract pressure |
 
 Current general behavior has moved to
 [Zax safety and analysis](../../language/safety-and-analysis.md). This file
@@ -153,13 +153,14 @@ this kind that the type's own design cannot reasonably prevent.
 
 ## Composition-derived diagnostic pressure
 
-Current [composition](../../language/composition.md) distinguishes three
-immediate outer-provenance operations. Plain `outer cast` or outer-result `via`
-requires selected-contract proof and produces a non-optional result.
-`tracked outer cast` or `tracked via` performs the checked optional operation
-through the `outer tracked` capability. Plain `outer cast` or `via` inside a
-`safe<exact-origin>{...}` claim vouches for unproved non-optional provenance.
-An `intent` acknowledgement cannot supply that claim.
+Current [containment paths](../../language/containment-paths.md#outer-casts)
+and [composition](../../language/composition.md) distinguish three
+outer-provenance operations. Plain `outer cast` or outer-result `via` requires
+selected-contract proof and produces a non-optional result.
+`dynamic outer cast` or `dynamic via` performs the checked optional operation
+using what the operand carries at run time. Plain `outer cast` or `via` inside
+a `safe<exact-origin>{...}` claim vouches for unproved non-optional
+provenance. An `intent` acknowledgement cannot supply that claim.
 
 Future safety work must formalize the initial site-specific exact-origin proof
 candidate. At one cast site, every origin that can reach the operand must be the
@@ -169,8 +170,7 @@ standalone-member acceptance can prevent that proof. Unrelated external values
 that cannot reach the site do not.
 
 When the selected contract requires and establishes that proof, plain
-`outer cast` needs neither `outer tracked` placement metadata nor a runtime
-check and produces a non-optional result. Without that proof, it is rejected
+`outer cast` needs no run-time check and produces a non-optional result. Without that proof, it is rejected
 rather than silently changing result shape or mechanism. The exact mandatory
 proof classes and algorithms remain future specification and implementation
 work.
@@ -179,32 +179,32 @@ Required source spelling must remain portable under the selected contract:
 
 - a mainline contract-required proof requires the plain unmarked form and makes
   a redundant `safe<exact-origin>` claim a hard error; deliberately retaining
-  tracked optional semantics requires `intent<redundant-outer-tracking>`;
+  checked optional semantics requires `intent<redundant-outer-check>`;
 - without contract-required proof, plain `outer cast` alone is unavailable;
-  checked optional behavior requires `tracked outer cast`, while the unchecked
+  checked optional behavior requires `dynamic outer cast`, while the unchecked
   non-optional form still requires the `safe<exact-origin>` claim even when
   one compiler privately proves it;
 - a stronger compiler or shared extension may make that proof canonical only
   when source explicitly selects the extension contract; and
-- a proved-false plain or claimed cast is invalid, while the checked tracked
-  operation produces absence.
+- a proved-false plain or claimed cast is invalid, while the checked operation
+  produces absence.
 
 Private stronger analysis may report that it can verify a claim, but cannot
-silently change mainline source validity, require a redundant-tracking intent
-acknowledgement, or change the optional result shape of a tracked operation.
+silently change mainline source validity, require a redundant-check intent
+acknowledgement, or change the optional result shape of a checked operation.
 The same matrix applies to outer-result provenance through ordinary,
-`tracked`, and claimed `via`.
+`dynamic`, and claimed `via`.
 
 The intent category acknowledges the selected-contract-proved redundancy and
-the optional tracked contract; it grants no provenance and does not force a
-physical metadata read. Future proof formalization must apply it at the portable
+the optional checked result; it grants no provenance and does not force the
+check to run. Future proof formalization must apply it at the portable
 source contract boundary rather than making it compiler-cleverness-dependent.
 
 Future safety and diagnostic work may decide whether deliberately choosing a
-claimed form when an available `tracked outer cast` could express the same
+claimed form when an available `dynamic outer cast` could express the same
 operation should require a dedicated intent acknowledgement or advisory
 diagnostic. That future policy must not make intent authorize provenance,
-change the tracked form's optional result, or turn a known-false relationship
+change the checked form's optional result, or turn a known-false relationship
 into a valid claim.
 
 Future callable preconditions and postconditions add proof pressure:
@@ -457,15 +457,47 @@ messages[3] = fresh()         // and the owner still reaches element 3
 A plain `unique` slice is not enough: `unique` means one owner, not one path,
 and a slice owns nothing.
 
+Current threading routes this case through parallel algorithms that own the
+parallelism and split the array themselves; exclusive views then become a
+convenience for those algorithms' authors rather than something every program
+needs. See [parallel algorithms](parallel-algorithms.md).
+
 ### What a provably safe mode needs
 
 - a switch that forbids `unsafe`;
-- a contract that states what "safe" includes, where data-race freedom is
-  currently missing, because Zax has no `Send`/`Sync` equivalent or
-  exclusivity rule (immutability "is not a complete thread-safety
-  guarantee");
+- a contract that states what "safe" includes. Data-race freedom now has a
+  model: values cross threads only when `sendable`, and shared state is
+  reached through grants ([Zax threading](../../language/threading.md)). The
+  contract must say which threading claims (`fused`, `single-mutex`,
+  `thread-outlives`) a provably safe mode forbids or requires proof for;
 - an explicit statement that defined panics count as safe outcomes, because
   several Zax checks happen at runtime where Rust's happen at compile time.
+
+### Threading non-guarantees
+
+Threading checks liveness and synchronized access. It deliberately does not
+check three things, each of which needs tools rather than a rule:
+
+- **Deadlock across separately taken locks.** One call orders its own locks by
+  address. Locks taken in different statements or functions are not ordered.
+  Possible tools: declared lock levels, ranked mutex types.
+- **Generational correctness.** A handle that outlives the row it names. A
+  type declared `fuse never` records that it names shared state but does not
+  check the generation. Possible tool: a generation-checked handle library
+  type.
+- **Mutational correctness.** A value read under one grant and written back
+  under a later grant may be stale; this is the cross-thread form of case 3
+  above.
+
+  ```zax
+  // grant is current threading syntax; the lint is illustrative
+  angle := (grant shape).angle()            // grant, read, release
+  (grant shape).setAngle(angle + offset)    // grant again: angle may be stale
+  ```
+
+  Possible tooling: a lint when a value read under one grant flows into a
+  write under a later grant of the same mutex, and a lint suggesting one
+  grant when several `grant` calls on one value sit in one scope.
 
 ### The maintainer's position on complexity
 
@@ -475,8 +507,8 @@ tuning performance. The test is that the common path needs few concepts and
 the rest appear only when asked for. Some stance words are needed upfront
 because there is no default, which is a deliberate honesty.
 
-- **Reactivates:** threading work, which the maintainer intends to take up
-  once core aspects of the language are settled.
+- **Reactivates:** a provably safe mode, or tooling for the threading
+  non-guarantees above.
 
 ## Comparative input
 

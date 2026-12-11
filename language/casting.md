@@ -7,7 +7,7 @@
 | Applies To | Choosing among conversion, stance restatement, structural compatibility, container and member navigation, and unchecked reinterpretation; programmer-declared `as`; `unsafe cast`; pointer and integer conversion; not a formal grammar or specification |
 | Implementation State | Not established by this repository |
 | Owns | The overview of conversion and cast operations; programmer-declared `as` conversion; `unsafe cast` forms, vacancy, qualification, ownership-role, cost, and diagnostic behavior; the rule that a type cast never changes a stance; `unsafe cast as` for changing a stance; conversion between pointers and pointer-representation integers |
-| Does Not Own | Numeric conversion ([integers](integers.md), [fixed-point](fixed-point-scalars.md), [floating-point](floating-point-scalars.md)); admission and projection ([identity types](identity-types.md), [enums](enums.md)); stance restatement ([transfer stances](transfer-stances.md)); compatibility, coercion, and structural applications of `unsafe cast` ([structural shapes](structural-shapes-and-compatibility.md)); outer casting ([composition](composition.md)); interior ownership ([pointers](pointers-and-arenas.md)); dereference ([Nothing instances](nothing-instances.md)); exact forms ([operator catalog](operator-catalog.md)) |
+| Does Not Own | Numeric conversion ([integers](integers.md), [fixed-point](fixed-point-scalars.md), [floating-point](floating-point-scalars.md)); admission and projection ([identity types](identity-types.md), [enums](enums.md)); stance restatement ([transfer stances](transfer-stances.md)); compatibility, coercion, and structural applications of `unsafe cast` ([structural shapes](structural-shapes-and-compatibility.md)); outer casting ([containment paths](containment-paths.md)); interior ownership ([pointers](pointers-and-arenas.md)); dereference ([Nothing instances](nothing-instances.md)); exact forms ([operator catalog](operator-catalog.md)) |
 | Source / Provenance | Legacy casting material from the retired root casting page, refined against current operator, structural, pointer, qualifier, and scalar design |
 | Supersedes | The retired root casting page |
 
@@ -51,7 +51,8 @@ language-provided conversions of its own scalar types.
 | Hand a value to a consumer as a move | `consume(myBuffer as move)` | [transfer stances](transfer-stances.md) |
 | Pass a value as a contract its type fulfills | `drawOne(myCircle as static)`, `drawOne(myCircle as dynamic)` | [contracts](contracts.md#passing-a-contract-to-a-function) |
 | Use compatible storage as another named type | `pixel : PixelPoint = kilometers as shape PixelPoint` | [structural shapes](structural-shapes-and-compatibility.md#protected-compatibility-conversions) |
-| Get the container from a member | `car : Car & = engine outer cast Car.engine` | [composition](composition.md#outer-casting-to-an-immediate-container) |
+| Get the container from a member | `car : Car readonly loan & = engine outer cast Car.engine` | [containment paths](containment-paths.md#outer-casts) |
+| Get the value behind a dynamic contract reference or pointer | `circle : Circle readonly loan & ? = shape dynamic outer cast Circle` | [contracts](contracts.md#getting-the-concrete-type-back) |
 | Own a member of a shared allocation | `engine : Engine * strong = inner car.engine` | [pointers](pointers-and-arenas.md#interior-pointers) |
 | Take an address, or follow a pointer | `pointer : MyValue * = value`, `view : MyValue & = pointer.` | [declarations](declarations-and-bindings.md), [Nothing instances](nothing-instances.md#pointer-dereference-is-unchecked) |
 | Store an address as an integer | `myAddress : UPointer = myPointer as UPointer` | [Pointers and integers](#pointers-and-integers) below |
@@ -196,7 +197,34 @@ written.
 
 The destination is never a [contract](contracts.md#what-a-contract-can-never-be).
 A contract only works inside a container that fulfills its roles, and
-reinterpreted memory has no such container.
+reinterpreted memory has no such container. Changing a stance with
+[`unsafe cast as last`](#changing-a-stance-with-unsafe-cast-as) on a borrowing
+contract pointer is different: the pointer already came from a real container
+and holds its dispatcher, so the cast changes only the pointer's stance, not
+its type. Writing it asserts that the value containing the contract member is
+an allocation root that nobody else owns, as
+[changing an owner's role](contracts.md#changing-an-owners-role) describes.
+
+A reference or pointer to an ordinary type whose dispatch is `dynamic`
+carries a [containment path](containment-paths.md) that describes where a
+value of its pointed-to type sits. Casting it to another pointed-to type gives
+a result without that path, and writing `dynamic` on the destination is an
+error. On a dynamic reference or borrowing pointer, an `unsafe cast as` that
+changes only the stance keeps the path. On a dynamic owner, every
+`unsafe cast`, including `unsafe cast as`, is an error, so that no unchecked
+operation can make the owner's containment path disagree with the value it
+owns:
+
+```zax
+view : Engine readonly loan & dynamic = myCar.engine as dynamic
+bytes : Bytes readonly loan & = view unsafe cast Bytes readonly loan &   // compiles: the path is dropped
+tagged : Bytes readonly loan & dynamic = view unsafe cast Bytes readonly loan & dynamic
+// error: the containment path describes an Engine, not Bytes
+
+consumeOwner final : ()(owner : Engine move * dynamic unique) = {
+  raw : Bytes * last = owner unsafe cast Bytes * last   // error: unsafe cast on a dynamic owner
+}
+```
 
 Before reaching for `unsafe cast`, check whether a checked operation expresses
 the same intent. The

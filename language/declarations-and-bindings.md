@@ -972,12 +972,14 @@ eligible surface:
 value via primary.value                 // data route to one stored place
 start final : ()() = via engine.start   // callable adapter to one operation
 owner final : (result : Car loan & ?)() =    // checked outer-result mapping
-  tracked via engine.selectedPeer
+  dynamic via engine.selectedPeer
 ```
 
-`tracked via` is not a general alternate routing mode. It is the explicit
-callable form for a route whose result uses tracked immediate outer casting and
-therefore remains optional.
+`dynamic via` is the explicit callable form for a route whose result is cast
+outward with a checked [`dynamic outer cast`](containment-paths.md#outer-casts),
+so a reference result becomes optional and a pointer result may be vacant. It is
+not a general routing mode; [composition](composition.md#forwarding-values-stances-and-results)
+gives the complete rules.
 
 Callable declaration forms distinguish one operation from a whole overload
 family:
@@ -1141,11 +1143,11 @@ function-value slot per instance or type:
   a non-acknowledgeable intent error.
 
 Receiver-capable storage may additionally state `unique`, `strong`,
-`strong atomic`, `weak`, or `weak atomic`. These words describe the maximum
+`strong threaded`, `weak`, or `weak threaded`. These words describe the maximum
 receiver-lifetime relationship the slot can store; an installed unbound or
 borrowed target remains unbound or borrowed.
 
-`weak` and `weak atomic` require a completely empty callable result contract.
+`weak` and `weak threaded` require a completely empty callable result contract.
 Neither ordinary nor exceptional results are permitted because failed weak
 promotion cannot manufacture a result. Complete invocation behavior is defined
 by
@@ -2435,9 +2437,9 @@ completes and remains visible to later entries and the body:
 ```zax
 using (
   connection := connect(),
-  grant := connection.acquireGrant()
+  permit := connection.acquirePermit()
 ) {
-  use(connection, grant)
+  use(connection, permit)
 }
 ```
 
@@ -2449,9 +2451,9 @@ Several results may introduce bindings through source-result labels:
 ```zax
 using (
   resource: myResource:,
-  grant: myGrant: = acquirePair()
+  permit: myPermit: = acquirePair()
 ) {
-  use(myResource, myGrant)
+  use(myResource, myPermit)
 }
 ```
 
@@ -2462,14 +2464,14 @@ typed destination declaration:
 ```zax
 using (
   resource:,
-  grant: disposalGrant : MyCarryingGrant = acquirePair()
+  permit: disposalPermit : MyCarryingPermit = acquirePair()
 ) {
-  use(resource, disposalGrant)
+  use(resource, disposalPermit)
 }
 ```
 
-`grant:` selects the source result. The caller-owned
-`disposalGrant : MyCarryingGrant` destination determines the value and
+`permit:` selects the source result. The caller-owned
+`disposalPermit : MyCarryingPermit` destination determines the value and
 operations that participate in `using`. Positional typed declarations do not
 introduce new names for a several-result producer in this context. Complete
 result mapping belongs to
@@ -2506,6 +2508,39 @@ transfer keyword and source position; complete behavior belongs to
 [core flow control](core-flow-control.md#flow-labels-and-transfer-targets) and
 [switch, case, and default](switch.md#labels-and-target-visibility).
 
+### Globals shared between threads, and grants
+
+A global without a gate belongs to one thread. For a global that threads
+share, the programmer declares how it is locked, after its type:
+
+```zax
+frameStats : MyStats gated(statsMutex)          // every access needs a grant if any thread entry point can reach it
+assetCache : MyAssetCache threaded(assetMutex)  // every access needs a grant, on every thread
+```
+
+Access to a gated place is declared with `grant`. The gated place's
+declaration determines which mutex is locked; the access written on the
+declaration receiving the grant determines whether the lock is for reading or
+writing. These are separate alternatives, each ending
+before the next begins:
+
+```zax
+{
+  entries : & = grant assetCache         // write lock, held until entries ends
+}
+{
+  view : readonly & = grant assetCache   // read lock, held until view ends
+}
+{
+  snapshot : readonly = grant assetCache // a copy: locked only while copying
+}
+```
+
+`&` keeps the access; without it the declaration copies the value. Which
+qualifiers may be written without a type, as here, follows the general rule
+for partially explicit types, which is still open. The complete rules for
+gated globals and grants belong to
+[Zax threading](threading.md#sharing-a-value-gates-and-grants).
 
 ### Stored members
 

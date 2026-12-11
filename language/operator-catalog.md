@@ -6,7 +6,7 @@
 | Audience | Human developers and tooling looking up recognized operator source forms |
 | Applies To | Exact forms, fixity, precedence, association, reservation, and domain routing; not type-specific result semantics or a formal grammar |
 | Implementation State | Not established by this repository |
-| Owns | The closed symbolic and circumfix catalogs; exact language-defined phrase forms, including transfer-stance restatement, protected presence/reset/liveness, complete and wrapper-owned reconstruction `.=` forms, callable binding-kind and composition/chaining forms, opaque type probe/transfer, strong-count and allocation-root queries, cursor protocol, array capacity queries, iterable and variadic pack count, outer-cast and `inner` forms, `unsafe cast` source roles, and pointer-to-integer conversion; implicit literal-source adjacency, explicit merge `<\|>`, value join `<+>`, and array compound join `<+>=`; array range/splice components; reserved allocation-initializer tokens; precedence and association; protected-form classification; compact protected-domain availability; generated immediate-underlying and enum forms; call/index/splice recognition; and deferred/unavailable forms |
+| Owns | The closed symbolic and circumfix catalogs; exact language-defined phrase forms, including transfer-stance restatement, protected presence/reset/liveness, complete and wrapper-owned reconstruction `.=` forms, callable binding-kind and composition/chaining forms, opaque type probe/transfer, strong-count and allocation-root queries, cursor protocol, array capacity queries, iterable and variadic pack count, outer-cast, `inner`, `within`, and dispatch forms, `unsafe cast` source roles, and pointer-to-integer conversion; implicit literal-source adjacency, explicit merge `<\|>`, value join `<+>`, and array compound join `<+>=`; array range/splice components; reserved allocation-initializer tokens; precedence and association; protected-form classification; compact protected-domain availability; generated immediate-underlying and enum forms; call/index/splice recognition; and deferred/unavailable forms |
 | Does Not Own | Complete transfer semantics ([transfer stances](transfer-stances.md)); shared operator/callable selection ([operators](operators.md), [function invocation](function-invocation.md)); phrase use and presentation ([operator phrases](operator-phrases.md)); literal declarations, payloads, merge, and required compile-time execution ([literal source and operators](literal-source-and-operators.md)); string/character join domains ([strings and characters](strings-and-characters.md)); complete [iteration and cursor behavior](iteration.md); uncommitted integer behavior ([integer literals and realization](integer-literals.md)); or cohesive type-specific behavior such as [structural shapes and compatibility](structural-shapes-and-compatibility.md), [composition](composition.md), [optional values](optional-values.md), [integer operations](integer-operator-catalog.md), [fixed-point scalars](fixed-point-scalars.md), [floating-point scalars](floating-point-scalars.md), [identity types](identity-types.md), [enums](enums.md), and [endianness](endianness.md) |
 | Source / Provenance | Legacy [basics](../basics.md) operator evidence, refined against current operator, phrase, mixfix, integer, identity, and endian design |
 
@@ -43,9 +43,10 @@ Zax recognizes:
 | Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=`, `<=>` |
 | Logical | `!`, `&&`, `\|\|`, `^^`, `logical nand`, `logical nor`, `logical xnor` |
 | Bitwise | `~`, `&`, `\|`, `^`, `&~`, phrases, counts, masks, shifts, and rotations |
-| Presence and lifecycle | `?value`, `value.`, `value .= source`, `liveness probe value`, `strong count probe value`, `value is allocation root`, `binding kind of value`, `reset value`, `vacate value`, `unsafe vacate value`, `last value`, `move value`, `take values[range]`, `last values[range]` |
+| Presence and lifecycle | `?value`, `value.`, `value .= source`, `binding kind of value`, `reset value`, `vacate value`, `unsafe vacate value`, `last value`, `move value`, `take values[range]`, `last values[range]` |
+| Control information | `value->name(...)`, such as `owner->strongCount()`, `observer->alive()`, `owner->isAllocationRoot()`, `owner->isNothing()` |
 | Conversion/admission | `as`, `narrowing as`, `from`, `optional from`, `narrowing from`, `unchecked from`, `unsafe from`, `pointer as UPointer` |
-| Container and member navigation | `outer cast`, `tracked outer cast`, `inner` |
+| Container and member navigation | `outer cast`, `dynamic outer cast`, `inner`, `within` |
 | Structural compatibility | `as shape`, `as flattened shape`, `as layout`, `as flattened layout`, safe/unsafe coercive `as`, `anchor` |
 | Unchecked reinterpretation | `unsafe cast` |
 | Structural mapping | `>-`, `-<`, `-<>-`, with result-routing and `reshape` integration |
@@ -69,7 +70,7 @@ Higher levels bind first:
 | --- | --- | --- |
 | Literal source formation | Adjacent same-declaration payload segments and optional `<\|>` merge | Forms one payload before expression parsing |
 | Enclosed/grouped | Parentheses and recognized circumfix forms | Delimiter-owned |
-| Postfix/delimited | Call, index, member/dereference, post `++`/`--` families | Left-to-right chaining |
+| Postfix/delimited | Call, index, member/dereference, control information `->`, post `++`/`--` families | Left-to-right chaining |
 | Prefix | `?`, `!`, `~`, `~=`, `#...`, pre `++`/`--`, unary arithmetic policies | Separate applications require grouping |
 | Multiplicative | `*`, `/`, `%`, `full precision product`, and accepted policy variants | Left |
 | Additive | `+`, `-`, accepted policy variants, `delta`, `distance` | Left |
@@ -542,37 +543,52 @@ Complete semantics, visual mnemonic, costs, and failures belong to
 
 ### Outer-cast forms
 
-These exact binary phrase forms use ordinary phrase precedence and are protected
-composition operations:
+These exact binary phrase forms use ordinary phrase precedence and are
+protected operations: user code cannot declare any of them.
 
 ```zax
-proved : Container & =
+proved : Container readonly loan & =
   knownMemberReference outer cast Container.member
-checked : Container & ? =
-  uncertainMemberReference tracked outer cast Container.member
+short : Container readonly loan & =
+  knownMemberReference outer cast Container          // Container holds the member's type in one place
+checked : Container readonly loan & ? =
+  dynamicMemberReference dynamic outer cast Container
 safe<exact-origin>{
-  claimed : Container & =
+  claimed : Container readonly loan & =
     claimedMemberReference outer cast Container.member
 }
+ownerBack : Container loan * unique =
+  dynamicContractOwner dynamic outer cast Container as move
 ```
 
-The right operand is an exact resident stored-member path, not a type. These are
-protected forms: user code cannot declare any of them. Plain `outer cast`
-requires selected-contract static proof that every origin reaching this site is
-the exact path and produces a non-optional result without tracking.
-`tracked outer cast` checks the relationship at runtime, using the
-`outer tracked` placement capability or, for a managed pointer whose outward
-step reaches its allocation root, its control block. A reference operand
-produces an optional reference; a pointer operand produces a same-role pointer
-that is vacant on failure. If the selected contract also proves that tracked
-operation's exact origin, retaining it requires
-`intent<redundant-outer-tracking>`; compiler-private proof does not.
-Inside a `safe<exact-origin>{...}` claim, plain `outer cast` trusts the
-programmer's provenance claim instead of proof. An outer cast of a `strong` or
-`weak` pointer keeps its role and control block. The operand is never a
-reference or pointer to a [contract](contracts.md#what-a-contract-can-never-be).
+On an ordinary member, the right operand of plain `outer cast` is a member
+path, which may cross several levels, or a type when that type holds the
+operand's type in exactly one place. On a contract lens, it is always the
+original type. Plain `outer cast` requires static proof, under the selected
+language contract (the language's analysis rules, unrelated to a Zax
+`contract` declaration), that every origin reaching this site is that path,
+or a `safe<exact-origin>{...}` claim. It produces a non-optional result
+without a check.
+
+The right operand of `dynamic outer cast` is a type identity, as for
+`is type Type`, not a member path. The cast checks at run time using what the
+operand carries: a containment path, a contract lens's dispatcher, or a
+managed pointer's control block. A reference operand produces an optional
+reference; a pointer operand produces a same-role pointer that is vacant on
+failure. If the selected contract also proves the exact origin, retaining the
+checked form requires `intent<redundant-outer-check>`; compiler-private proof
+does not. A `safe<exact-origin>{...}` claim may wrap either form: around plain
+`outer cast` it supplies the unproved origin, and around `dynamic outer cast`
+it skips the check, so a reference operand produces a non-optional reference.
+
+Because the right operand of `dynamic outer cast` is a type, a following
+post-unary stance applies to the whole cast: the last example means
+`(dynamicContractOwner dynamic outer cast Container) as move`, and the stance
+applies to the operand pointer's ownership. Parentheses are also valid. An
+outer cast of a `strong`, `weak`, or `unique shareable` pointer gives a
+pointer with the same role and control block.
 Complete behavior belongs to
-[Zax composition](composition.md#outer-casting-to-an-immediate-container).
+[Zax containment paths](containment-paths.md#outer-casts).
 
 ### Interior-pointer form
 
@@ -586,8 +602,32 @@ engine : Engine * strong = inner car.engine
 The language owns `inner` through a protected intrinsic signature on
 pointer-rooted member paths; a programmer type may declare its own `inner` for
 other operands. It binds at ordinary phrase precedence, and its path operand is
-recognized as a path rather than evaluated as a value. Complete behavior belongs
-to [Zax pointers, allocation, and arenas](pointers-and-arenas.md#interior-pointers).
+recognized as a path rather than evaluated as a value. Following `as` phrases
+group from the left around the whole form:
+
+```zax
+narrowed : MyInnerType * dynamic unique = inner container.b as dynamic as last
+// ((inner container.b) as dynamic) as last: the transfer applies to container, never to b
+```
+
+Complete behavior belongs to
+[Zax pointers, allocation, and arenas](pointers-and-arenas.md#interior-pointers).
+
+### Containment-path assertion
+
+`within` is a binary phrase allowed only directly before `as dynamic` or
+`as static`. Its left operand is the path being formed. Its right operand is
+the member path at which the start of that path sits, or, when exactly one
+candidate exists, the outer type alone:
+
+```zax
+view : Engine readonly loan & dynamic = carView.engine within Depot.garage.car as dynamic
+// (carView.engine within Depot.garage.car) as dynamic: carView must sit at Depot.garage.car
+```
+
+It changes no value or type; it makes the compiler reject the formation unless
+the selected language contract proves that path. Complete behavior belongs to
+[Zax containment paths](containment-paths.md#forming-a-dynamic-reference-or-pointer).
 
 ## Transfer-stance forms
 
@@ -625,17 +665,29 @@ result := source as move as copy
 This is legal but normally pointless: nothing receives the intermediate
 `move`, so `as copy` replaces it and nothing is moved.
 
-## Contract dispatch forms
+## Dispatch forms
 
 These exact post-unary phrases are protected forms at ordinary phrase
-precedence. They pass a value whose type has a fulfill member of a contract to
-a place that expects that contract:
+precedence. Most pass a value whose type has a fulfill member of a contract to
+a place that expects that contract; the last row forms a static or dynamic
+reference or pointer to an ordinary value or member:
 
 | Form | Result role |
 | --- | --- |
 | `value as static` | A static reference or borrowing pointer to `value`'s fulfill member of the expected contract, for code the compiler builds for `value`'s concrete type |
-| `value as dynamic` | A dynamic reference or borrowing pointer to that fulfill member, which also holds the dispatcher for `value`'s type |
+| `value as dynamic` | A dynamic reference or borrowing pointer to that fulfill member, which also holds that fulfill member's dispatcher |
 | `value.member as static`, `value.member as dynamic` | The same, for the named fulfill member |
+| `pointer as dynamic as last`, `pointer.member as dynamic as last` | Grouped as `(pointer as dynamic) as last`: an owning dynamic contract pointer, formed from the owning `pointer` and accepted by an owning contract-pointer destination; `as move` works the same way |
+| `parameter as dispatched` | Passes on a contract parameter that lets the caller choose, or a generic parameter with no dispatch written, with the dispatch it has in that compiled body: the caller's choice, or static in a generic's instantiation for a concrete type |
+| `value as static`, `value as dynamic`, `value.member as static`, `value.member as dynamic`, for an ordinary type | A static or dynamic reference or pointer whose containment path is the written member path, or no container for a standalone value ([containment paths](containment-paths.md#dispatch-on-references-and-pointers)) |
+
+`as` phrases group from the left. A later `as` phrase replaces an earlier one
+only when both write a transfer stance or both write a dispatch choice, so
+`(pointer as dynamic) as last` gives dynamic dispatch and a `last` transfer
+together. Whenever a contract pointer is
+formed from a path that starts at `pointer`, the path only selects the
+fulfill member and does not dereference `pointer`; a following transfer
+stance applies to `pointer`.
 
 Without a member name, the compiler looks for the one fulfill member of the
 expected contract that counts toward `satisfies`: visible everywhere the type
@@ -659,9 +711,6 @@ operand domains:
 | `wrapper .= source` / `wrapper .= [{...}]` | Protected binary at assignment precedence | Re-deliver direct or packet construction inputs to an optional payload; return fresh payload access |
 | `variant.name .= source` / `variant.name .= [{...}]` | Protected binary at assignment precedence | Select and reconstruct the named variant payload; return fresh payload access |
 | `variant .= [{...}]` | Protected binary at assignment precedence | Reconstruct absent or one named-present variant state; return wrapper access |
-| `liveness probe value` | Pre-unary phrase at ordinary phrase level | Observe momentary weak-target liveness without acquiring ownership |
-| `strong count probe value` | Pre-unary phrase at ordinary phrase level | Observe the momentary strong-owner count of a managed pointer |
-| `value is allocation root` | Post-unary phrase at ordinary phrase level | Return exactly `Boolean`: whether a pointer currently targets its allocation root |
 | `binding kind of value` | Pre-unary phrase at ordinary phrase level | Report the installed callable target mode |
 | `reset value` | Pre-unary phrase at ordinary phrase level | Leave an optional or variant absent, release a pointer relationship and leave vacancy, or release a callable representation and leave an unavailable function |
 | `vacate value` | Pre-unary phrase at ordinary phrase level | Discard a proved non-owning raw pointer address without disposition and leave vacancy |
@@ -689,15 +738,20 @@ by [construction, replacement, and destruction](construction-and-destruction.md#
 Variant `.=` and reset behavior is defined by [Zax variants](variants.md).
 Pointer `reset` is defined by
 [Zax pointers, allocation, and arenas](pointers-and-arenas.md#resetting-a-pointer).
-`strong count probe` and `is allocation root` are defined by the same owner's
-[presence](pointers-and-arenas.md#presence-and-weak-acquisition) and
-[shared-to-unique](pointers-and-arenas.md#shared-to-unique) sections.
 Pointer `vacate`, function presence/reset, and receiver-presence behavior are
 defined by [Zax Nothing instances](nothing-instances.md).
 
 `value is type Type` is an ordinary-phrase-level protected binary form whose
 right operand is a concrete type identity. It probes the exact hidden type of an
 opaque owner or observer without recovering access.
+
+`value is recoverable as DestinationType` is a separate protected binary form
+at the same level. Its right operand is a whole destination type with its
+qualifiers and stance, such as `MyType readonly loan &`, and the test is true
+only when recovery from the opaque value into that destination would succeed.
+The right operand ends at the type, so a following post-unary phrase applies
+to the whole test. Complete behavior belongs to
+[Zax pointers, allocation, and arenas](pointers-and-arenas.md#opaquereferenceobserver).
 
 Recovering typed ownership without the type check uses the ordinary recovery
 `opaque as last` inside a `safe<opaque-type>{...}` claim rather than a
@@ -743,6 +797,45 @@ component, as described above.
 zero-entry construction packet; neither form is an independently overloadable
 operator. Their source boundaries are owned by
 [Zax source structure](source-structure.md#optional-layers-and-empty-construction-packets).
+
+## Control information: `->`
+
+`.` reaches a value. `->` reaches the information Zax keeps *about* a place:
+a pointer's allocation record, its control block, or its containment path, or a
+gated place's governing mutex. A `->` call never reads or writes the value
+itself, although one of them, `->grant(lock)`, returns a path to it after
+checking a lock ([Zax threading](threading.md#taking-a-grant-with-grant)):
+
+```zax
+owner : MyValue * strong = @
+observer : MyValue * weak = owner
+
+owner.refresh()              // . reaches the MyValue
+count := owner->strongCount() // how many strong owners the control block records
+alive := observer->alive()    // whether strong ownership is still open
+```
+
+Readers coming from C or C++ should note the difference: there, `p->x`
+reaches the pointee. In Zax, `p.x` does that, and `p->` calls report on the pointer.
+
+- Every `->` operation is a call, written with parentheses, because each one
+  observes or acts at a moment. A count or liveness answer may be stale as soon
+  as it returns.
+- The language defines which calls exist for each kind of place. Programmer
+  types cannot declare `->` calls. Calling one that a place's type does not
+  support is a compile error.
+- `->` has the precedence of member access. With
+  `holder : MyValue * strong * unique`, `holder->isAllocationRoot()` reports on
+  the outer `unique` pointer, and `holder.->isAllocationRoot()` reports on the
+  inner `strong` pointer that `holder.` reaches.
+- A reference has no `->` of its own: `->` on a reference reports on the
+  referenced place, as `.` reaches the referenced value.
+
+The pointer calls, what they answer, and how a known answer interacts with
+`if compile` are defined by
+[Zax pointers, allocation, and arenas](pointers-and-arenas.md#asking-about-a-pointer-with--).
+Callable bindings answer `->alive()` as defined by
+[Zax lambdas and callable composition](lambdas-and-callable-composition.md).
 
 ## Protected forms
 
@@ -1140,7 +1233,8 @@ Array-specific result and mutation behavior belongs to
 - Legacy `@@` parallel-allocation meaning is superseded. Arena capabilities
   express concurrency requirements.
 - Legacy result split/combine `<-` and `->` are superseded by the protected
-  `>-`, `-<`, and `-<>-` structural mapping family.
+  `>-`, `-<`, and `-<>-` structural mapping family. `->` now reaches
+  [control information](#control-information--).
 - Runtime `<+>` behavior outside current intrinsic arrays remains future
   string/operator work.
 - Exact multiword, reversal, and masked extraction/deposit words remain numeric

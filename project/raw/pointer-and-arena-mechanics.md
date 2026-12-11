@@ -7,7 +7,7 @@
 | Applies To | Mechanics deferred by current lifetime and pointer design |
 | Owns | Preservation of unresolved arena interfaces, custom control-block implementation, unsafe interior ownership, pointer provenance, raw-memory byte views, allocator and control-block metadata queries, managed-pointer and `OpaqueOwner` layout, pointer-layer presence mechanics, cycle-tracing algorithms, recovery implementation, prompt-disposition generic pressure, and thread-affine release |
 | Does Not Own | Current reference lifetime, pointer ownership semantics, `unsafe cast` and pointer/integer conversion ([conversions and casts](../../language/casting.md)), or the programmer-facing Nothing-instance model |
-| Source / Provenance | Former raw lifetime input; legacy `pointers.md`, `memory-allocation.md`, `custom-allocators.md`, `strong-weak.md`, and `handle-hint.md`; legacy `basics.md` pointer operator list; work items `014`, `015`, `031`, and `041` (opaque recovery revalidation) |
+| Source / Provenance | Former raw lifetime input; legacy `pointers.md`, `memory-allocation.md`, `custom-allocators.md`, `strong-weak.md`, and `handle-hint.md`; legacy `basics.md` pointer operator list; work items `014`, `015`, `031`, `041` (opaque recovery revalidation), and `045` (dynamic pointer layouts, detached-block location, and opaque facilities as erased-type pointers) |
 
 ## Current constraints
 
@@ -24,8 +24,9 @@ Future work must preserve:
 - permanent reference binding;
 - raw, `unique`, `unique shareable`, `strong`, and `weak` pointer roles, with
   interior pointers as ordinary `strong` or `weak` pointers;
-- pointer-layer `atomic` as shared lifetime accounting rather than pointee thread
-  safety;
+- pointer-layer `threaded` as shared lifetime accounting, with the pointee
+  gated rather than made thread-safe by the pointer
+  ([Zax threading](../../language/threading.md));
 - arena-backed dynamic allocation;
 - independent destruction timing, storage recovery, and cycle probing;
 - inline or detached control blocks;
@@ -36,7 +37,9 @@ Future work must preserve:
 - weak probing without acquisition;
 - weak-to-strong `copy`;
 - `inner` over direct member paths, and role-preserving `outer cast`;
-- no interior-to-blockless-`unique` conversion; and
+- no interior-to-blockless-`unique` conversion for a pointer that is not
+  dynamic, while a dynamic `unique` or owning raw pointer may point inside an
+  allocation through its containment path; and
 - vacancy-preserving `unsafe cast` that changes only the pointee type.
 
 ## Custom shareability implementation
@@ -58,7 +61,8 @@ Current allocation source and transactional failure behavior are defined by
 Future implementation work must decide:
 
 - how allocation records locate detached blocks;
-- and how custom block implementations expose local and atomic shared modes.
+- and how custom block implementations expose local and threaded shared modes,
+  including where a threaded block stores or records its mutex.
 
 Shedding a detached block may recover its allocation. Shedding an inline block
 retires its semantic role but normally cannot recover its bytes without
@@ -103,6 +107,59 @@ Blockless `unique` stays a single address.
 Future work must define the physical layout. `OpaqueOwner` may need more storage
 than a root-only owner; that is acceptable if no better representation is found.
 Activate when pointer representation, ABI, or opaque-owner storage is designed.
+
+### Dynamic pointer layouts
+
+A pointer whose dispatch is `dynamic` also carries a
+[containment path](../../language/containment-paths.md). The compiler and
+target choose its representation; the choice is predictable, documented, the
+same throughout one compilation, and never undefined behavior. Layouts
+considered for a `Drawable loan * dynamic strong`:
+
+- three words: address, control block, and containment path;
+- two words: address and containment path, with the control block found
+  from the allocation root;
+- a control-block slot: the pointer points to a per-target entry inside the
+  control block, which holds the containment path and leads back to the block.
+
+The two-word layout cannot find a **detached** control block unless the
+allocation record can locate it:
+
+```zax
+// Current design
+owner : MyValue * unique = @                         // no control block anywhere
+prepared : MyValue * unique shareable =
+  @!{ controlArena: myControlArena } owner as last   // the block is allocated elsewhere, afterwards
+```
+
+Nothing at the root points to that block, so a future arena and control-block
+interface that does not let a compiler find a detached block from the root
+rules out the two-word layout for such allocations. That is an interface
+constraint, not a language requirement.
+
+A source-level hint that selects a representation without changing meaning
+was raised and not designed:
+
+```zax
+// Illustrative only; no such hint exists
+view : Engine readonly loan * dynamic [<layout=wide>] = myCar.engine as dynamic
+```
+
+Activate when the arena and control-block interfaces are designed, when a
+measured cost needs a layout choice, or when an ABI for dynamic pointers is
+designed.
+
+### Opaque facilities as pointers with an erased type
+
+`OpaqueOwner`, `OpaqueObserver`, and `OpaqueReferenceObserver` can be explained
+as pointers whose pointed-to type is erased and which carry a type-and-stance
+record, in the way a dynamic pointer carries a containment path. Their
+spelling and behavior are unchanged; an empty contract was considered as a
+replacement and rejected, because it works only for types that opt in and its
+pointed-to value is always `loan`.
+
+Activate with any review of type-erased ownership, together with the
+revalidation below.
 
 ## Revalidating opaque owner recovery
 
@@ -152,8 +209,28 @@ check during recovery. If compatible-type recovery is added, the claim's fact
 ("an erased owner holds this type") must say whether it means exactly this
 type or a compatible one.
 
+**An exact-match test.** Current design has two tests: `is type MyType` for the
+erased type alone, and `is recoverable as MyType readonly loan &`, which is
+true when recovery into that destination would succeed, including by
+narrowing the stance and qualifiers. A third test was considered and not
+added because nothing needs it yet:
+
+```zax
+// illustrative, not current design
+if opaque is exact type MyType writable copy & {
+  // the erased value was recorded with exactly this stance and these qualifiers
+}
+```
+
+It would answer a question the other two cannot: which destination is the
+widest that recovery accepts. Stances such as `copy` and `move` do not
+contain each other, so testing `is recoverable as` with one of them does not
+tell the program whether the other would also fit. Compatible-type recovery
+above would need to say how all three tests treat a compatible type.
+
 Activation: any review of type-erased ownership, opaque observers, or
-structural compatibility of owners.
+structural compatibility of owners; for the exact-match test, a program that
+needs the widest destination recovery accepts.
 
 ## Blockless `unique` disposal information
 
@@ -164,7 +241,10 @@ responsibility. Because the target is always the root, the root allocation could
 record basic destructor information for the constructed type, so that a retyped
 blockless `unique` still disposes the real type. Future work must decide whether
 that record exists and therefore which type a retyped blockless `unique`
-destroys. This joins the open question below of how a blockless `unique`
+destroys. A dynamic `unique` may point inside its allocation and finds the
+root through its containment path, so every `unsafe cast` on a dynamic owner
+is currently an error; any design for retyping owners must say whether that
+stays so. This joins the open question below of how a blockless `unique`
 retains its object arena, disposition, destructor, size, and alignment.
 
 ## Allocator and control-block queries
@@ -191,8 +271,14 @@ bytes := target overhead size of MyValue * strong
   name its environment, `active`, `target`, or `host` (see
   [layout queries name their environment](../../language/compile-time-code.md#layout-queries-name-their-environment)).
   Custom control blocks are considered unlikely and are not its motivation.
-- A `weak count probe` beside the current `strong count probe` may be added if
+- A `->weakCount()` call beside the current `->strongCount()` may be added if
   weak-count observation is needed.
+- `->` now asks about a pointer's control information (see
+  [asking about a pointer with `->`](../../language/pointers-and-arenas.md#asking-about-a-pointer-with--)).
+  The queries above are candidates for `->` calls, such as `p->allocator()`,
+  rather than separate phrases. The rule above carries over: asking a borrowing
+  raw pointer about its allocation needs proof of a known allocation, or
+  `unsafe`.
 
 Activate when arena interfaces, control-block representation, or allocation
 reflection is designed.
@@ -358,7 +444,7 @@ Future work must define:
 - how interior pointers participate;
 - whether custom types expose outgoing strong edges through reflection or
   generated traversal;
-- collector interaction with local versus atomic control blocks;
+- collector interaction with local versus threaded control blocks;
 - concurrent graph mutation;
 - eviction ordering;
 - destructor reentrancy;
@@ -381,19 +467,29 @@ Arenas are not inherently thread-safe. An arena may be thread-confined,
 synchronized, movable under exclusive ownership, or able to queue work to an
 owning thread while resident instances remain separately thread-affine.
 
+Current threading design places values and destructors that must stay on one
+thread in the "rejected" group: a value that reaches one is not `sendable`
+unless its destruction can be scheduled on the right thread
+([Zax threading](../../language/threading.md#three-outcomes-at-a-thread-boundary)).
+Whether an owner's hidden type may move is already decided: the erased owner
+carries `sendable` in its type, checked when the owner is formed.
+
 Future work must define:
 
-- whether ownership may move to another thread;
-- where final destruction may execute;
-- whether the arena itself may receive allocation, release, or teardown on that
-  thread;
-- executor or thread scheduling for affine destruction;
+- how a type or arena declares that it must stay on one thread, with
+  representative source once a concrete case exists, such as a GUI handle or
+  a thread-confined arena;
+- where final destruction may execute, and executor or thread scheduling for
+  such destruction;
 - what happens when scheduling fails;
-- whether control-block arenas may be released from another thread;
-- interaction with cancellation;
-- and which guarantees an atomic pointer actually exposes.
+- whether the arena itself may receive allocation, release, or teardown on
+  another thread;
+- whether control-block arenas may be released from another thread; and
+- interaction with cancellation.
 
-Pointer-layer `atomic` protects shared lifetime accounting only.
+Constraint: whatever form this takes must fit the "rejected" outcome, so that a
+value reaching such a resource is not `sendable` until the declaration says
+how destruction is scheduled.
 
 ## Arrays and relocated elements
 

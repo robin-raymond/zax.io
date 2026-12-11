@@ -565,8 +565,8 @@ compile{
 }
 ```
 
-A compile point can use a partial's members only after granting it, as for any
-[partial](partials.md#making-a-partial-visible). Granting a partial whose
+A compile point can use a partial's members only after exposing it, as for any
+[partial](partials.md#making-a-partial-visible). Exposing a partial whose
 declaration comes after the compile point is an error at that point.
 
 Reflection describes the same `ExecutionContext` identity in both worlds. In
@@ -973,7 +973,7 @@ Diagnostics should distinguish:
   format;
 - a pending target layout needed by a crossing value or query;
 - a global initialization cycle in the host world;
-- a partial granted at a compile point before its declaration;
+- a partial exposed at a compile point before its declaration;
 - an `if compile` or `switch compile` whose condition is not a compile-time
   value;
 - a layout query written without `active`, `target`, or `host`, with a

@@ -3,27 +3,16 @@
 
 ## Concurrency
 
-Current immutable and unsafe-pliability behavior is defined by
-[Zax qualifiers](language/qualifiers.md). Immutability addresses value change,
-not lifetime, shared backing storage, synchronization, allocation, safe
-transfer, or reference-count safety. The remaining concurrency mechanisms on
+Threading is defined by [Zax threading](language/threading.md): which values
+may move to another thread, how shared values are locked, where threads start,
+and which globals they may touch. The asynchronous mechanisms on the rest of
 this page are legacy input.
-Current `copy`/`deep`/`move`/`last` meaning is defined by
-[Zax transfer stances](language/transfer-stances.md). Those stances do not by
-themselves establish thread safety, sendability, shared-backing safety, or async
-lifetime.
-
-Current reference and ownership boundaries are defined by
-[Zax lifetimes and references](language/lifetimes-and-references.md#thread-boundary)
-and [Zax pointers and arenas](language/pointers-and-arenas.md#arenas), including
-its separate [thread-transfer rules](language/pointers-and-arenas.md#thread-transfer).
 
 The retired material in this page proposed automatic `deep` propagation and
 automatic `last` results for asynchronous work. Those claims are no longer
-current. The unresolved question is which explicit transfer, capture, lifetime,
-allocation, and synchronization contracts are required when a value crosses a
-thread or suspension boundary. Representative source and deciding pressure are
-preserved by [raw async input](project/raw/async.md).
+current. A value that crosses to another thread must be `sendable`, as the
+threading owner describes; what asynchronous suspension adds remains future
+work.
 
 
 ### Creating asynchronous functions from captured function invocations
@@ -616,28 +605,9 @@ defer producer.cancel()
 ````
 
 
-### Allocators and threading
+### Allocators, context, and threading
 
-Current pointer and allocator thread behavior is defined by
-[Zax pointers and arenas](language/pointers-and-arenas.md#arenas):
-
-- each arena declares whether it is thread-confined, synchronized, movable, or
-  able to queue cross-thread release;
-- `unique` may cross only when instance and destructor affinity permit it;
-- local `strong`/`weak` accounting does not cross threads;
-- `strong atomic`/`weak atomic` makes lifetime accounting cross-thread capable;
-- pointer-layer atomicity does not make pointee operations data-race safe; and
-- references do not safely cross thread boundaries.
-
-Exact thread-affinity syntax, destructor scheduling, cross-thread preparation,
-allocator APIs, and async cancellation remain in
-[raw async input](project/raw/async.md) and
-[raw pointer and arena mechanics](project/raw/pointer-and-arena-mechanics.md).
-
-
-### Context and threading
-
-The current per-thread `___` model is defined by
-[Zax execution context](language/execution-context.md). Exact inheritance,
-replacement, and restoration behavior for spawned threads, fibers, and async
-tasks remains future [async input](project/raw/async.md).
+Pointer and allocator thread behavior is defined by
+[Zax pointers and arenas](language/pointers-and-arenas.md#thread-transfer) and
+[Zax threading](language/threading.md). The per-thread `___` model is defined
+by [Zax execution context](language/execution-context.md).

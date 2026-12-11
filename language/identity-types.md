@@ -724,7 +724,7 @@ MyIntegerExtension :: partial MyInteger {
 
 A partial adds; it does not suppress, hide, restrict, remove, or replace
 behavior exposed by the original identity declaration, and it is visible only
-where a scope grants it. When the identity declares a `transfer` list, a partial
+where a scope exposes it. When the identity declares a `transfer` list, a partial
 cannot add an operation for a stance missing from it.
 
 Like any type, an identity accepts added stored members only when it writes

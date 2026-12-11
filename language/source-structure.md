@@ -867,10 +867,10 @@ switch value {
 
 using resources: (
   resource := acquireResource(),
-  grant := resource.acquireGrant(),
+  permit := resource.acquirePermit(),
   sharedService
 ) {
-  use(resource, grant, sharedService)
+  use(resource, permit, sharedService)
 }
 ```
 

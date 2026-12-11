@@ -239,15 +239,8 @@ borrows one fixed place. See
 
 A callable's **binding kind** is the mode currently installed in
 receiver-capable storage: unavailable, unbound, borrowed bound, unique, strong,
-strong atomic, weak, or weak atomic. It is distinct from the static maximum
+strong threaded, weak, or weak threaded. It is distinct from the static maximum
 capacity of the slot.
-
-## Liveness probe
-
-A **liveness probe** is a nonacquiring momentary query asking whether strong
-ownership is open for a weak relationship. Its Boolean result may become stale
-immediately and grants no lifetime proof. Presence `?` separately asks whether
-the immediate pointer, owner, or callable relationship is stored.
 
 ## Compatibility anchor
 
@@ -339,6 +332,22 @@ arena. It is distinct from the allocation record available to raw and blockless
 `unique` allocations. See
 [Zax pointers and arenas](pointers-and-arenas.md#object-and-control-block-arenas).
 
+## Concurrent function
+
+A **concurrent function** is declared `concurrent` and may be called on a gated
+value without a grant, because its body uses only atomic values, other
+concurrent functions, and members it grants itself. See
+[Zax threading](threading.md#functions-callable-without-a-grant-concurrent).
+
+## Control information
+
+**Control information** is what Zax keeps about a place rather than in it: a
+pointer's allocation record, control block, or containment path, or a gated
+place's governing mutex. A programmer reads it with `->` calls such as
+`owner->strongCount()` and `observer->alive()`, while `.` reaches the value. See
+[Zax operator catalog](operator-catalog.md#control-information--) and
+[asking about a pointer with `->`](pointers-and-arenas.md#asking-about-a-pointer-with--).
+
 ## Compiler host
 
 The **compiler host** is the environment running the compiler and applicable
@@ -421,8 +430,9 @@ A **contract** is a type-like declaration, `Name :: contract { ... }`, whose
 own functions may call or read its abstract roles. Because only a containing
 type can supply those roles, a contract value never exists outside a
 container. As a type, a contract appears only as the type of a fulfill member,
-as the type of an abstract role, or as the target of a reference or borrowing
-pointer to a fulfill member; a contract name can also be a generic constraint.
+as the type of an abstract role, or as the target of a reference or pointer,
+borrowing or owning, to a fulfill member (a [contract lens](#contract-lens));
+a contract name can also be a generic constraint.
 A type **satisfies** a contract when it has exactly one fulfill member of that
 contract, directly or nested inside another of its contract fulfill members,
 that is visible everywhere the type is visible. "Contract" in this sense is distinct from ordinary phrases such as a
@@ -433,18 +443,68 @@ callable's visible contract or the selected language contract for safety. See
 
 **Dispatch** is how code written for a contract calls or reads a particular
 container's fulfillments of the contract's roles. With **static dispatch**, the
-compiler builds a separate copy of that code for each concrete type, and the
-copy uses the fulfillments directly. With **dynamic dispatch**, one copy of the
+compiler builds a separate copy of that code for each concrete type and
+fulfill member, and the copy uses the fulfillments directly. With **dynamic dispatch**, one copy of the
 code is shared, and it finds the fulfillments through a **dispatcher**, a table
-for one container type and one contract; a dynamic reference or pointer holds
-the dispatcher, so it takes more space than an ordinary reference or pointer.
+of the container type's fulfillments for one fulfill member; a dynamic
+reference or pointer holds the dispatcher, so it takes more space than an
+ordinary reference or pointer.
 The programmer writes the choice: `static` or `dynamic` on a contract fulfill
 member (except one that uses an outer contract's dispatch), `as static` or
 `as dynamic` when passing a value as a contract, and `static` or `dynamic`
-after `&` or `*` on a contract reference or pointer (except a parameter that
-lets the caller choose). Zax has no implicit dynamic dispatch. Dispatch is unrelated to a [binding](#binding) or
+after `&` or `*` on a contract reference or pointer (except a borrowing
+parameter that lets the caller choose; an owning contract pointer always
+writes `dynamic`). Zax has no implicit dynamic dispatch. Dispatch is unrelated to a [binding](#binding) or
 a [callable binding kind](#callable-binding-kind). See
 [Zax contracts](contracts.md#static-and-dynamic-dispatch).
+
+Inside a function whose contract parameter lets the caller choose, or a
+generic's body, `as dispatched` passes a value on with whichever dispatch the
+caller chose, and never forces dynamic dispatch. See
+[passing a parameter on](contracts.md#passing-a-parameter-on).
+
+The same words are the dispatch on a reference or pointer to an ordinary type:
+with `& static` or `* static`, the compiler builds a separate copy of the
+function for each [containment path](#containment-path) passed, and
+`& dynamic` or `* dynamic` carries the containment path at run time. See
+[Zax containment paths](containment-paths.md#dispatch-on-references-and-pointers).
+
+## Containment path
+
+A **containment path** is the chain of containers from the outermost one
+recorded down to a member, such as `Garage.car.engine`. A reference or pointer
+to an ordinary type whose dispatch is `dynamic` carries one, formed from the
+member path written before `as dynamic` (and any origin the selected language
+contract proves), so code can later reach those containers with
+`dynamic outer cast`:
+
+```zax
+view : Engine readonly loan & dynamic = myGarage.car.engine as dynamic   // carries Garage.car.engine
+garage : Garage readonly loan & ? = view dynamic outer cast Garage
+```
+
+A containment path records only what was known where it was formed. `within`
+makes the compiler check that the recorded path reaches a stated container.
+See
+[Zax containment paths](containment-paths.md).
+
+## Contract lens
+
+A **contract lens** is a reference or pointer to a contract fulfill member.
+It points at that member, and code using it can access only the contract's
+members and roles. The value that contains the member is the lens's
+**original value**: the lens's qualifiers describe the original value, an
+owning lens owns it, and [`dynamic outer cast`](#outer-cast) gets it back from
+a dynamic lens:
+
+```zax
+shape : Drawable readonly loan & dynamic = myCircle as dynamic   // a contract lens; its original value is myCircle
+circle : Circle readonly loan & ? = shape dynamic outer cast Circle
+```
+
+A contract lens is different from a [union lens](#union-admissible-type-and-union-lens),
+and unrelated to the getter and setter objects that some functional languages
+call lenses. See [Zax contracts](contracts.md#passing-a-contract-to-a-function).
 
 ## Construction packet
 
@@ -670,6 +730,8 @@ exports; for a namespace of your own module, every declaration in it. An
 exported namespace becomes a namespace of your own holding aliases. Exposed
 names collide like written ones, and an exposure is never exported. See
 [Zax namespaces and modules](namespaces-and-modules.md#exposing-an-imports-names).
+A [partial exposure](#partial-exposure), written `Path :: expose partial`,
+makes a partial visible instead.
 
 ## First construction
 
@@ -713,6 +775,15 @@ Labeled results first bind the parameters with exactly their labels, and the
 rest take positions under ordinary call rules. A single result in argument
 position is one expression value, not a forwarded sequence. See
 [Zax function invocation](function-invocation.md#how-forwarded-results-find-their-parameters).
+
+## Gated place, grant, and governing mutex
+
+A **gated place** may be held by several threads, so no thread reads or writes
+it without a lock. A **grant** takes that lock and gives access for as long as
+the granted path lives, as in `entries : & = grant cache`. Each gated place
+has one **governing mutex**, fixed by its declaration: `gated(...)` on a member
+or global, or the control block of a `threaded` pointer. See
+[Zax threading](threading.md#sharing-a-value-gates-and-grants).
 
 ## Generic
 
@@ -1076,12 +1147,14 @@ Lending is always allowed, for owners and borrowers alike. See
 
 ## Opaque owner and observers
 
-An **`OpaqueOwner`** retains a managed allocation-root ownership relationship
-while hiding typed access.
+An **`OpaqueOwner`** retains one managed ownership or weak relationship,
+including a pointer's interior target, while hiding typed access.
 
-An **`OpaqueObserver`** is a possibly vacant, nonowning type-erased pointer
-target. An **`OpaqueReferenceObserver`** is a non-vacant, fixed type-erased
-reference target.
+An **`OpaqueObserver`** is a possibly vacant, nonowning type-erased pointer. An
+**`OpaqueReferenceObserver`** is a non-vacant type-erased reference bound to
+one fixed place; recovering a typed reference from it can still fail, so
+recovery gives an optional reference unless an `is recoverable as` test or a
+`safe<opaque-type>` claim establishes that the recovery fits.
 
 All preserve private exact type/origin/capability facts for safe recovery
 without creating an arbitrary “any” value. See
@@ -1260,10 +1333,18 @@ complete before the callable body begins. See
 ## Partial
 
 A **partial** is a named, add-only contribution of declarations to an existing
-concrete type. Its additions are visible only where a scope grants the partial,
+concrete type. Its additions are visible only where a scope exposes the partial,
 and the type's `seal` clause decides which kinds of addition are allowed. A
 partial's name identifies the contribution; it is not a type. See
 [Zax partials](partials.md).
+
+## Partial exposure
+
+A **partial exposure**, written `Path :: expose partial`, makes one partial's
+additions visible from that point to the end of the enclosing block, including
+nested blocks. Without an exposure, a partial's names are not visible, and its
+candidates take no part in selection. See
+[Zax partials](partials.md#making-a-partial-visible).
 
 ## Partially finished
 
@@ -1310,6 +1391,14 @@ without ending the place itself.
 Place replacement is distinct from changing the contents of the value already
 stored there. See [Zax qualifiers](qualifiers.md) and
 [Zax lifetimes and references](lifetimes-and-references.md#life-path-instance-place-and-resident-instance).
+
+## Poisoned global
+
+A global is **poisoned** when a `threaded` entry point can reach it through
+the functions it calls. The term comes from the "fruit of the poison tree":
+the global is affected by where it is reached from, not by its own
+declaration. A poisoned global must be gated. See
+[Zax threading](threading.md#the-fruit-of-the-poison-tree).
 
 ## Pointee
 
@@ -1398,29 +1487,32 @@ See [Zax declarations and bindings](declarations-and-bindings.md#outward-declara
 ## Outer cast
 
 An **outer cast** starts with a reference or pointer to a stored member and
-casts outward to the immediate container that holds the member at a named
-physical path:
+gives a reference or pointer to a container that holds it:
 
 ```zax
-car : Car & = engine outer cast Car.engine
-possibleCar : Car & ? = engine tracked outer cast Car.engine
+car : Car readonly loan & = engine outer cast Car.engine
+possibleCar : Car readonly loan & ? = engineView dynamic outer cast Car
 ```
 
-Plain `outer cast` requires a proof mandated by the selected language contract
-and returns a non-optional reference without runtime tracking.
-`tracked outer cast` checks the placement at runtime; a reference operand
-produces an optional reference, and a pointer operand produces a same-role
-pointer that is vacant on failure. Inside `safe<exact-origin>{...}`, plain
-`outer cast` relies on the programmer's claim that the placement is correct.
-An outer cast of a `strong` or `weak` pointer keeps its
-ownership role. The exact path matters when a container
-stores several members of the same type.
+Plain `outer cast` requires a proof required by the selected language contract
+(the language's analysis rules, unrelated to a Zax `contract` declaration), or
+a `safe<exact-origin>{...}` claim, and returns a non-optional reference, or a
+same-role pointer for a pointer operand, without a run-time check. On an
+ordinary member it names a member path, or a type that holds the member's type
+in exactly one place; on a contract lens it names the original type.
+
+**`dynamic outer cast`** checks at run time, using what the operand carries:
+a [containment path](#containment-path), a dynamic
+[contract lens](#contract-lens)'s dispatcher, or a managed pointer's control
+block. It names a type. A reference operand produces an optional reference,
+and a pointer operand produces a same-role pointer that is vacant on failure.
+An outer cast of a `strong`, `weak`, or `unique shareable` pointer keeps its
+ownership role and control block. See
+[Zax containment paths](containment-paths.md#outer-casts).
 
 The word `outer` has a separate contextual type use inside a type's abstract
 role, where it denotes the type of the container that fulfills the role. A contract's
-roles cannot use it. See [abstract roles and explicit fulfillment](composition.md#abstract-roles-and-explicit-fulfillment)
-and
-[Zax composition](composition.md#outer-casting-to-an-immediate-container).
+roles cannot use it. See [abstract roles and explicit fulfillment](composition.md#abstract-roles-and-explicit-fulfillment).
 
 ## Protected intrinsic signature
 
@@ -1431,7 +1523,7 @@ it or claim a currently unavailable all-intrinsic combination.
 Protection preserves predictable primitive behavior and future language
 evolution. A mixed signature containing a custom operand remains extensible.
 Examples include exact `Boolean` logical phrases, scalar arithmetic and
-conversion, pointer queries such as `liveness probe`, and `inner` applied to a
+conversion, `->` calls on pointers such as `->alive()`, and `inner` applied to a
 pointer-rooted member path. See
 [Zax operators](operators.md#protected-intrinsic-domains).
 
@@ -1657,6 +1749,13 @@ A false claim has undefined consequences. Operations whose safety depends on
 something the language does not track use `unsafe` instead. See
 [Zax safety and analysis](safety-and-analysis.md#vouching-for-safety-safe).
 
+## Sendable
+
+A value is **sendable** when everything it reaches is safe to use on another
+thread: state it fully contains, or state that is gated. A parameter declared
+`sendable` accepts only such values, which is how code moves a value to another
+thread. See [Zax threading](threading.md#sending-a-value-sendable).
+
 ## Semantic error
 
 A **semantic error** is source that parses successfully but violates a type,
@@ -1733,7 +1832,7 @@ because no native candidate satisfies the request. See
 ## Shareable unique pointer
 
 A **shareable unique pointer** has exclusive ownership and a dormant control
-block reserved for entry into local or atomic strong/weak ownership.
+block reserved for entry into local or threaded strong/weak ownership.
 
 It is written `T * unique shareable`. See
 [Zax pointers and arenas](pointers-and-arenas.md#shareable-unique-ownership).
@@ -1746,14 +1845,22 @@ strict superset of another's wins. Intrinsic families also use the word for one
 concrete member, such as a 57-bit integer specialization. See
 [Zax generics](generics.md#specializations).
 
+## Threaded
+
+`threaded` marks something several threads use. On a pointer layer, as in
+`MyCache * strong threaded(MyMutex)`, it makes the counts atomic and gates the
+pointee. On a global, it keeps the global gated on every thread. On a
+function, it marks a thread entry point. See [Zax threading](threading.md).
+
 ## Strong and weak pointers
 
 A **strong pointer** participates in shared ownership and keeps its allocation
 root alive. A **weak pointer** observes that ownership without keeping it open.
 
 Weak-to-strong construction may fail and produce an empty strong pointer.
-Pointer-layer `atomic` controls cross-thread lifetime accounting, not pointee
-thread safety. See [Zax pointers and arenas](pointers-and-arenas.md).
+A `threaded` strong or weak pointer may be held by several threads: its counts
+are atomic and its pointee is gated. See
+[Zax pointers and arenas](pointers-and-arenas.md#threaded-shared-ownership).
 
 ## Suggested commitment
 
@@ -2082,14 +2189,6 @@ safe<distinct-element>{
 
 See
 [asking a compiler to verify a claim](safety-and-analysis.md#asking-a-compiler-to-verify-a-claim).
-
-## Visibility grant
-
-A **visibility grant**, written `Path :: expose partial`, makes one partial's
-additions visible from that point to the end of the enclosing block, including
-nested blocks. Without a grant, a partial's names are not visible, and its
-candidates take no part in selection. See
-[Zax partials](partials.md#making-a-partial-visible).
 
 ## Value lifetime
 

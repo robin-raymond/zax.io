@@ -23,7 +23,7 @@ producing them.
   boundaries.
 - Read [Zax type definitions](language/type-definitions.md) for named and
   anonymous identity, stored members, type-body organization, self-reference,
-  completion, lifecycle handoffs, and `outer tracked` integration.
+  completion, and lifecycle handoffs.
 - Read [Zax unions](language/unions.md) for untagged offset-zero lenses,
   passive/all-bit-safe overlays, jagged storage, and explicit `safe<...>` lens
   claims.
@@ -38,12 +38,17 @@ producing them.
   injection, collisions, and the visibility/export baseline.
 - Read [Zax composition](language/composition.md) for named containment, data
   publication through `own`, expected-type projection through `preferred`,
-  behavior exposure, abstract fulfillment, and outer casting.
+  behavior exposure, abstract fulfillment, and outer-result routes.
 - Read [Zax contracts](language/contracts.md) for one implementation that
   works with many types: contract declarations, taking them on, static and
-  dynamic dispatch, passing contracts to functions, and `satisfies`.
+  dynamic dispatch, passing contracts to functions, owning a value through a
+  contract, getting the concrete type back, and `satisfies`.
+- Read [Zax containment paths](language/containment-paths.md) for reaching a
+  container from a reference to one of its members: outer casts, static and
+  dynamic references to ordinary types, `within`, and what a recovered
+  container may do.
 - Read [Zax partials](language/partials.md) for adding operators, functions,
-  and state to types you did not write, visibility grants, `seal` categories,
+  and state to types you did not write, partial exposures, `seal` categories,
   added storage and its lifecycle, and hook points.
 - Read [Zax identity types](language/identity-types.md) for transparent aliases,
   distinct identities, admission, projection, exposed and opaque surfaces, and
@@ -76,6 +81,9 @@ producing them.
 - Read [Zax execution context](language/execution-context.md) for the per-thread
   `___` context, its application-wide shape, replacement, and context-provided
   default arenas.
+- Read [Zax threading](language/threading.md) for moving values to other
+  threads with `sendable`, sharing them through gates and `grant`, functions
+  that threads call, where threads start, and which globals they may touch.
 - Read [Zax safety and analysis](language/safety-and-analysis.md) for safe
   guarantees, compiler proof, narrow `safe<...>` claims and `unsafe`
   responsibility, asking a compiler to verify a claim, contract evolution, and
@@ -177,6 +185,7 @@ producing them.
 - [Namespaces and modules](language/namespaces-and-modules.md)
 - [Composition](language/composition.md)
 - [Contracts](language/contracts.md)
+- [Containment paths](language/containment-paths.md)
 - [Partials](language/partials.md)
 - [Identity types](language/identity-types.md)
 - [Structural shapes and compatibility](language/structural-shapes-and-compatibility.md)
@@ -188,6 +197,7 @@ producing them.
 - [Nothing instances](language/nothing-instances.md)
 - [Pointers, allocation, and arenas](language/pointers-and-arenas.md)
 - [Execution context](language/execution-context.md)
+- [Threading](language/threading.md)
 - [Safety and analysis](language/safety-and-analysis.md)
 - [Function invocation](language/function-invocation.md)
 - [Exceptional result flow](language/except.md)
@@ -238,7 +248,7 @@ semantics remain non-authoritative until individually reviewed and promoted.
 
 - [Optional values](language/optional-values.md) — current optional wrapper,
   construction, transfer, qualification, and proven-access design
-- [Partials](language/partials.md) — current partial, visibility-grant, sealing,
+- [Partials](language/partials.md) — current partial, partial-exposure, sealing,
   added-storage, and hook design
 
 ### Memory and lifetime
@@ -263,7 +273,8 @@ semantics remain non-authoritative until individually reviewed and promoted.
 ### Execution and concurrency
 
 - [Lazy functions](lazy.md)
-- [Concurrency](concurrency.md)
+- [Concurrency](concurrency.md) — legacy async input; current threading is
+  owned by [Zax threading](language/threading.md)
 - [Compiler warnings and errors](warnings-errors.md)
 
 ## Questions

@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Current conceptual design |
 | Audience | Human developers adding behavior or state to types they did not write, and type authors deciding what others may add to theirs |
-| Applies To | `partial` declarations, visibility grants, name resolution between a type and its partials, `seal` categories, added storage and its lifecycle, hook points, and storage added from other modules; not a formal grammar, ABI, or compiler mapping |
+| Applies To | `partial` declarations, partial exposures, name resolution between a type and its partials, `seal` categories, added storage and its lifecycle, hook points, and storage added from other modules; not a formal grammar, ABI, or compiler mapping |
 | Implementation State | Not established by this repository |
 | Owns | The partial mental model; `expose partial` and `own partial`; name resolution among a type, its partials, and outside code; `seal` categories and their defaults; inclusion and lifecycle of partial storage; fulfill members added by a partial; hook points and their calls; `seal open storage module` |
 | Does Not Own | General abstract roles and fulfillment ([composition](composition.md)); general construction, replacement, and destruction ([construction and destruction](construction-and-destruction.md)); import injection itself ([namespaces and modules](namespaces-and-modules.md)); the intent category registry ([intent acknowledgements](intent-acknowledgements.md)); the execution context itself ([execution context](execution-context.md)) |
@@ -65,7 +65,7 @@ The rest of this page builds on four ideas:
 
 - **A partial only adds.** It cannot remove, hide, restrict, or replace anything
   the type declared.
-- **A partial is invisible until granted.** Nothing is picked up merely because
+- **A partial is invisible until exposed.** Nothing is picked up merely because
   it exists or was compiled earlier.
 - **The type decides what may be added.** Its `seal` clause opens or closes each
   kind of addition, and a `transfer` list, when the type declares one, fixes
@@ -88,15 +88,15 @@ namespace Geometry {
 }
 ```
 
-A **visibility grant** names that partial and makes its additions visible:
+A **partial exposure** names that partial and makes its additions visible:
 
 ```zax
 Module.Geometry.MyPointOps :: expose partial
 ```
 
 It uses the ordinary declaration shape: the path on the left, the category on
-the right. A grant applies from its position to the end of its block, including
-nested blocks:
+the right. An exposure applies from its position to the end of its block,
+including nested blocks:
 
 ```zax
 namespace MyGame {
@@ -104,55 +104,56 @@ namespace MyGame {
 
   namespace Scoring {
     usePoints final : ()(myPoint : Geometry.Point writable loan &) = {
-      myPoint.normalizeTo(10.0)   // valid: nested within the grant
+      myPoint.normalizeTo(10.0)   // valid: nested within the exposure
     }
   }
 }
 
 namespace MyGame {
   reusePoints final : ()(myPoint : Geometry.Point writable loan &) = {
-    myPoint.normalizeTo(10.0)     // error: this opening of MyGame has no grant
+    myPoint.normalizeTo(10.0)     // error: this opening of MyGame does not expose MyPointOps
   }
 }
 ```
 
-A later reopening of a namespace does not inherit an earlier opening's grant.
-Grants may appear in namespace openings, type bodies, partial bodies, and
-function blocks, so you can keep one as narrow as the code that needs it.
+A later reopening of a namespace does not inherit an earlier opening's
+exposure. Exposures may appear in namespace openings, type bodies, partial
+bodies, and function blocks, so you can keep one as narrow as the code that
+needs it.
 
 ### Partials that use other partials
 
-A partial sees another partial only when its own body grants it:
+A partial sees another partial only when its own body exposes it:
 
 ```zax
 MyPointScaling :: partial Geometry.Point {
   Module.Geometry.MyPointOps :: expose partial
 
   scaleToUnit final : ()() writable = {
-    _.normalizeTo(1.0)           // valid: this body grants MyPointOps
+    _.normalizeTo(1.0)           // valid: this body exposes MyPointOps
   }
 }
 ```
 
 ### A type author splitting their own type
 
-A type body never resolves to its own partials unless it grants one. A type
-author may still divide one type into partials in the same module and grant
-them back into the type body. The type's own declarations still take precedence
-over a granted partial's declarations of the same name. Only partials the type's
+A type body never resolves to its own partials unless it exposes one. A type
+author may still divide one type into partials in the same module and expose
+them back into the type body. The type's own declarations still take
+precedence over an exposed partial's declarations of the same name. Only partials the type's
 module can already name are available, so this lets an author organize their own
 type. It does not let outsiders reach into it.
 
-### Put grants at the top of a block
+### Put exposures at the top of a block
 
-A grant written partway through a block could change what an identical call
-means before and after it. That kind of silent change is exactly what grants
-exist to prevent, so a grant that redirects a call is an intent error unless
-acknowledged.
+An exposure written partway through a block could change what an identical
+call means before and after it. That kind of silent change is exactly what
+exposures exist to prevent, so an exposure that redirects a call is an intent
+error unless acknowledged.
 
 Here `MyFoo` declares `func` for a `U8`, and the `FooWide` partial adds one for
 an `Integer`. A number such as `100` prefers `Integer` when both are candidates,
-so granting `FooWide` changes which `func` the same call selects:
+so exposing `FooWide` changes which `func` the same call selects:
 
 ```zax
 MyFoo :: type {
@@ -168,7 +169,7 @@ namespace Tools {
 useIt final : ()(myFoo : MyFoo writable loan &) = {
   myFoo.func(100)                            // MyFoo's func(U8)
 
-  intent<grant-redirected-selection>{
+  intent<exposure-redirected-selection>{
     Module.Tools.FooWide :: expose partial
   }
 
@@ -176,15 +177,15 @@ useIt final : ()(myFoo : MyFoo writable loan &) = {
 }
 ```
 
-The `intent<...>{ }` braces create no scope, so the grant still applies to the
-rest of `useIt`.
+The `intent<...>{ }` braces create no scope, so the exposure still applies to
+the rest of `useIt`.
 
-A **redirect** is a later use that would be valid without the grant but now
-selects a different candidate. The error applies only to grants that are not at
-the head of their block, in function blocks and namespace openings alike. A
-grant that only makes new calls possible, or that sits at the head of its block,
-needs no acknowledgement. The acknowledgement encloses the grant and covers
-every redirect it causes.
+A **redirect** is a later use that would be valid without the exposure but now
+selects a different candidate. The error applies only to exposures that are not
+at the head of their block, in function blocks and namespace openings alike. An
+exposure that only makes new calls possible, or that sits at the head of its
+block, needs no acknowledgement. The acknowledgement encloses the exposure and
+covers every redirect it causes.
 
 ### Naming a partial before or besides its declaration
 
@@ -196,7 +197,7 @@ Module.Geometry.MyPointOps :: forward partial
 ```
 
 The forward says only that this name is a partial. Exactly one later partial
-declaration, or exact `alias partial`, completes it. Until then, a grant may
+declaration, or exact `alias partial`, completes it. Until then, an exposure may
 already name it, and checks that depend on its additions wait for the
 completion, as with any [forward](declarations-and-bindings.md#forward-anchors).
 An import body is the exception: it can include a partial only after the
@@ -211,13 +212,13 @@ PointOps :: expose partial
 ```
 
 The alias denotes the same partial and works wherever a partial path does:
-grants, injection references, and completing a forward. It adds a name only; it
+exposures, injection references, and completing a forward. It adds a name only; it
 does not include the partial anywhere or make it visible by itself.
 
 ### Partials from another module
 
 A partial crosses module boundaries the way a type does. Another module can
-grant it only when its declaring module exports it, and whatever the partial
+expose it only when its declaring module exports it, and whatever the partial
 does not export stays invisible to importers:
 
 ```zax
@@ -254,9 +255,9 @@ Which `foo` a name means depends on where the code is written:
 
 | Code written in | Sees |
 | --- | --- |
-| The type's body | The type's own declarations, plus any partials the body grants |
-| A partial's body | The partial's own declarations first, then the type's, plus any partials the body grants |
-| Anywhere else | The type's declarations and every granted partial's declarations as one candidate set |
+| The type's body | The type's own declarations, plus any partials the body exposes |
+| A partial's body | The partial's own declarations first, then the type's, plus any partials the body exposes |
+| Anywhere else | The type's declarations and every exposed partial's declarations as one candidate set |
 
 Outside both, ordinary selection applies to that combined set, and an ambiguity
 is an error:
@@ -271,12 +272,12 @@ checkIt final : ()(myType : MyType writable loan &) = {
 
 A partial's name identifies a contribution, not a member of the type, so there
 is no `myType.MyPartial.foo` path to disambiguate with. Repair the ambiguity by
-granting the partial only where its names are needed.
+exposing the partial only where its names are needed.
 
 The same applies to names a type publishes through an `own` member. Within one
 type, a directly declared member takes precedence over a published name. A
 partial is a separate scope, though, so if a type publishes `label` from an
-`own` member and a granted partial declares its own `label`, uses of
+`own` member and an exposed partial declares its own `label`, uses of
 `myType.label` outside are ambiguous.
 
 ### A partial's own names hide the type's
@@ -293,20 +294,20 @@ partial.
 Hiding is complete by design: inside the partial, its own name always means its
 own member, whatever the type adds later, so no path reaches the hidden
 original. When
-a partial truly needs it, call a helper declared in a scope without the grant,
-where only the type's member is visible.
+a partial truly needs it, call a helper declared in a scope that does not expose
+the partial, where only the type's member is visible.
 
 These rules keep failures loud. When a type later adds a name a partial already
-uses, nothing changes inside the partial, and outside code that grants the
+uses, nothing changes inside the partial, and outside code that exposes the
 partial gets an ambiguity error instead of silently switching members.
 
 ### What a partial cannot see or be
 
 - **No private access.** A partial does not see the type's `private` members. A
-  type that grants its own partial does not see the partial's `private` members
-  either. Zax has no friendship role.
-- **A partial's name is not a type.** `MyPartial` names a contribution for grants
-  and export. You cannot declare a value of type `MyPartial`.
+  type that exposes its own partial does not see the partial's `private`
+  members either. Zax has no friendship role.
+- **A partial's name is not a type.** `MyPartial` names a contribution for
+  exposures and export. You cannot declare a value of type `MyPartial`.
 - **Exposure fences apply to the type's own surface.** A type's
   [`= forbidden family` fence](composition.md#fencing-generated-behavior)
   controls what the type itself generates, exposes, and declares. It does not reach a partial's declarations; use `seal`, below,
@@ -419,7 +420,7 @@ MyHandleCopying :: partial MyHandle {
 ```
 
 Code that relies on `MyHandle` never being copied stays correct no matter which
-partials are granted. A type without a `transfer` clause promises nothing
+partials are exposed. A type without a `transfer` clause promises nothing
 about its transfers, so a partial may add operations such as a `move`
 constructor, if the type's `seal` clause allows adding functions. Adding one
 can make existing code that uses the type need stances it did not need
@@ -481,11 +482,11 @@ Library :: import Module.LibraryDefinition {
 `own partial` includes the partial's storage and [hook](#hooks) fulfillments in
 the library's type. The library's own source still cannot see the partial's names,
 so the library compiles exactly as before, except that its lifecycle now covers
-`tag`. To use `tag` yourself, grant `MyTagging` where you need it.
+`tag`. To use `tag` yourself, expose `MyTagging` where you need it.
 
 Defining the partial directly inside the injection body has the same effect,
-because partials stay invisible without a grant even in the module where they
-are declared.
+because partials stay invisible without an exposure even in the module where
+they are declared.
 
 `expose partial` in an injection body also includes the partial, and in
 addition makes its names visible to all of the library's source:
@@ -677,10 +678,10 @@ MyDrawing :: partial Library.MyCatalog {
 ```
 
 Like every name a partial adds, `drawing` is visible only where `MyDrawing` is
-granted. Code there passes a catalog as a `Drawable` by naming the member:
+exposed. Code there passes a catalog as a `Drawable` by naming the member:
 
 ```zax
-// with MyDrawing granted
+// with MyDrawing exposed
 drawOne(myCatalog.drawing as static)   // fine
 drawOne(myCatalog as static)           // error: without a member name, `as static` ignores members added by partials
 drawAll(myCatalogs)                    // error: MyCatalog does not satisfy Drawable
@@ -691,8 +692,8 @@ A contract member added by a partial never counts toward
 `myCatalog as static` or `myCatalog as dynamic` written without a member name
 never finds it. A generic's `requires` is
 worked out once for each type and reused everywhere, including inside generic
-code that has no grant for the partial, so the answer cannot depend on which
-partials a scope has granted. Wherever the partial is granted, the type still
+code that does not expose the partial, so the answer cannot depend on which
+partials a scope has exposed. Wherever the partial is exposed, the type still
 gets static or dynamic dispatch through the named member.
 
 A partial may fulfill roles only of members it adds itself, and the roles of
@@ -956,16 +957,16 @@ Programmers must be able to discover:
 
 Diagnostics should distinguish:
 
-- a use of a partial's name where no grant makes it visible;
-- a grant of a partial that is not exported to this module;
-- ambiguity between a type's declaration and a granted partial's declaration;
+- a use of a partial's name where no exposure makes it visible;
+- an exposure of a partial that is not exported to this module;
+- ambiguity between a type's declaration and an exposed partial's declaration;
 - an addition the type's `seal` clause does not allow, naming the category;
 - a transfer operation for a stance the type's `transfer` list does not
   include;
 - a partial constructor or replacement constructor with parameters;
 - enum member, variant alternative, or union lens additions;
 - a storage partial that is never included;
-- a mid-block grant that redirects a call without acknowledgement;
+- a mid-block exposure that redirects a call without acknowledgement;
 - an injected `expose partial` without acknowledgement;
 - an uninvoked hook role without acknowledgement;
 - a hook call to a role that has a result, or a value role in a hook point's
@@ -988,16 +989,16 @@ contributing partial, and explain why a partial was or was not visible at a use.
 
 The following changes are source- or behavior-visible:
 
-- granting a partial may add candidates, which can change which declaration a
+- exposing a partial may add candidates, which can change which declaration a
   use selects or introduce an ambiguity;
 - adding a name to a type may make uses outside the type ambiguous where a
-  partial with that name is granted;
+  partial with that name is exposed;
 - adding, removing, or reordering storage partials changes layout, structural
   compatibility, and lifecycle work;
 - opening or closing a `seal` category changes which partials are valid;
 - adding a required role to a hook point's type breaks partials that fulfill
   any of its roles; and
-- exporting or no longer exporting a partial changes which modules can grant it.
+- exporting or no longer exporting a partial changes which modules can expose it.
 
 Source order never breaks an ambiguity between partials.
 

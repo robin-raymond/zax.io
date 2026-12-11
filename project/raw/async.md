@@ -7,19 +7,23 @@
 | Applies To | Async I/O, coroutines, concurrency, scheduling, and optional runtime support |
 | Owns | Preservation of aligned pressures and unresolved boundaries |
 | Does Not Own | Accepted async semantics or runtime contracts |
-| Source / Provenance | Work items `001`, `005`, `006`, `012`, and `015`; foundational async, lifecycle, invocation completion, optional construction/transfer, execution-context, and process-wide collection pressure |
+| Source / Provenance | Work items `001`, `005`, `006`, `012`, and `015`; foundational async, lifecycle, invocation completion, optional construction/transfer, execution-context, and process-wide collection pressure; work item `046` (threading) |
 
-Current synchronous and ownership constraints are defined by
-[Zax lifetimes and references](../../language/lifetimes-and-references.md) and
-[Zax pointers and arenas](../../language/pointers-and-arenas.md):
+Current synchronous, ownership, and threading constraints are defined by
+[Zax lifetimes and references](../../language/lifetimes-and-references.md),
+[Zax pointers and arenas](../../language/pointers-and-arenas.md), and
+[Zax threading](../../language/threading.md):
 
-- ordinary references do not safely cross thread boundaries;
+- references do not cross to another thread;
 - synchronous temporary extension does not cross suspension;
-- unique ownership may cross only when instance affinity permits it;
-- pointer-layer `atomic` protects shared lifetime accounting, not pointee
-  operations;
-- object and control-block arenas must outlive their dependencies; and
-- final destruction must occur on a permitted thread or executor.
+- a value crosses to another thread only when it is `sendable`;
+- pointer-layer `threaded` protects shared lifetime accounting, and the pointee
+  is gated;
+- object and control-block arenas must outlive their dependencies;
+- final destruction must occur on a permitted thread or executor; and
+- asynchronous work is not threaded by itself. It poisons globals only where it
+  crosses into a `threaded` entry point, so async code on one thread's event
+  loop may use single-thread globals.
 
 Future async work must preserve these constraints or explicitly revise them
 through a separately reviewed language decision.
@@ -64,7 +68,7 @@ current `___` instance per thread execution path. Future async work must define:
 
 Cycle collection is explicitly triggered for the complete process rather than
 one arena. Future concurrency work must define how that pass coordinates
-threads, suspended tasks, local and atomic ownership, graph mutation, roots,
+threads, suspended tasks, local and threaded ownership, graph mutation, roots,
 destructors, and cancellation. An arena may publish global memory pressure but
 does not independently collect an arena-local subgraph.
 
@@ -179,6 +183,14 @@ worker.submit(source as cross thread)
 // Illustrative future stance/contract name; not accepted syntax.
 ```
 
+Current threading now has `sendable`, a parameter requirement checked at the
+call ([Zax threading](../../language/threading.md#sending-a-value-sendable)).
+It answers whether a value may cross as it is; it does not prepare a value
+that could not otherwise cross, for example by replacing local counts with
+threaded ones. Async work must decide whether preparation remains a separate
+operation that produces a `sendable` value, or whether `sendable` covers what
+is needed.
+
 The intended guarantee is narrower than general thread safety:
 
 - lifetime and ownership bookkeeping remains valid after crossing threads;
@@ -202,7 +214,7 @@ Ordinary `copy` may already be sufficient for:
 - inline values with no thread affinity;
 - immutable global backing;
 - operating-system handles valid from any thread;
-- or atomic reference-counted shared ownership.
+- or `threaded` shared ownership.
 
 Atomic lifetime accounting only protects shared lifetime. It does not make
 concurrent mutation of the referred value safe.
@@ -214,7 +226,7 @@ executor-bound callback, or another thread-affine resource.
 
 A specialized preparation may need to:
 
-- replace non-atomic with atomic lifetime accounting;
+- replace local with `threaded` lifetime accounting;
 - rehome allocation;
 - detach or replace callbacks;
 - freeze state;
@@ -265,7 +277,7 @@ Future work must test whether the concept is:
 
 If it becomes a stance, it likely propagates through unstanced projections more
 like `deep` than `move`: each member must become cross-thread transferable, but
-the containing implementation may choose ordinary copy, deep copy, atomic
+the containing implementation may choose ordinary copy, deep copy, threaded
 sharing, specialized preparation, or rejection for each resource.
 
 ### Representative structural pressure
@@ -297,7 +309,16 @@ thread-aware, which changes whether pass-by-value arguments are expected to be
 `deep`. Async work must decide whether these remain directives, which
 [directive kind](../../language/compiler-directives.md#what-a-directive-may-promise)
 they are, and what promise `synchronous` makes when the function is in fact
-used from another thread.
+used from another thread. Current threading already marks thread entry points
+with `threaded` on a function's type, and exports callable from any thread with
+`[<threaded>]`; a `synchronous` directive would need to fit beside those.
+
+## Results from threaded work
+
+A `threaded` entry point returns no values; results come back through shared
+state or asynchronous code. Async work must define how a task started on
+another thread delivers its result, and what crosses back: the result must be
+`sendable` in the other direction.
 
 ## Activation and retirement
 

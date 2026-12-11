@@ -347,67 +347,57 @@ Complete publication and forwarding eligibility belongs to
 [Zax composition](composition.md#publication-stops-at-semantic-indirection).
 
 An outer cast travels in the opposite direction. It starts with a reference or
-pointer to a stored member and names the exact physical path through which an
-immediate container would hold that member:
+pointer to a stored member and gives a reference or pointer to a container
+that holds it:
 
 ```zax
-Engine :: type outer tracked {
+Engine :: type {
 }
 
 Car :: type {
   engine : Engine
 }
 
-recover final : (car : Car loan & ?)(engine : Engine loan &) = {
-  return engine tracked outer cast Car.engine
+inspectCar final : ()(car : Car readonly loan &) = {
+  engine : Engine readonly loan & = car.engine
+  sameCar : Car readonly loan & = engine outer cast Car.engine   // proved: engine can only be car.engine
+}
+
+recover final : (result : Car readonly loan & ?)(engine : Engine readonly loan & dynamic) = {
+  return engine dynamic outer cast Car   // checked against the containment path engine carries
 }
 ```
 
-A `tracked outer cast` returns an optional reference because an `Engine &` might
-name a standalone engine or an engine stored somewhere other than `Car.engine`.
-It explicitly uses the `outer tracked` placement capability to perform that
-checked operation. A plain `outer cast` inside `safe<exact-origin>{...}` skips
-the check and makes the programmer responsible for the provenance claim. No
-outer-cast form can use an expired origin or revive an ended resident.
+The recovered reference's origin is the container's origin: `sameCar` refers
+to the same `Car` as `car`, and `recover`'s result is tied to whatever
+container the caller's `engine` came from. No outer-cast form can use an
+expired origin or revive an ended resident.
 
-A selected contract may instead require a site-specific exact-origin proof:
+A dynamic reference can reach every container in its containment path, so for
+the [renewal rules](#direct-member-references-cross-a-renewal-boundary) it
+counts as a loan of all of them, as a contract lens counts as a loan of its
+whole original value (described next). With a plain reference, one with no
+dispatch word written, code can cast to a container only when the compiler
+proves every origin that can reach the cast, or under a `safe<exact-origin>`
+claim. With a claim, the programmer vouches for the
+origin, and the ordinary lifetime rules then apply to the recovered reference
+as if the compiler had proved it.
 
-```zax
-LocalEngine :: type {
-}
-
-LocalCar :: type {
-  engine : LocalEngine
-}
-
-inspectCar final : ()(car : LocalCar loan &) = {
-  engine : LocalEngine & = car.engine
-  sameCar : LocalCar & = engine outer cast LocalCar.engine
-  inspect(sameCar)
-}
-```
-
-When every value reaching the cast operand is proved to come from exactly
-`LocalCar.engine`, plain `outer cast` produces a non-optional result without
-`outer tracked` or runtime work. If the selected contract does not establish
-that proof, plain `outer cast` is rejected rather than silently becoming a
-tracked optional operation. Same-typed sibling members, arbitrary parameters,
-callbacks, raw-pointer or opaque ingress, and exported acceptance of standalone
-members can defeat the proof when they can reach this site. Unrelated external
-construction does not defeat a closed internal flow merely because it creates
-another `LocalEngine`.
-
-Complete forms and costs belong to
-[Zax composition](composition.md#outer-casting-to-an-immediate-container).
+Complete forms, proofs, and costs belong to
+[Zax containment paths](containment-paths.md#outer-casts).
 
 ### Contract members
 
 A reference or borrowing pointer to a [contract](contracts.md) borrows a
-contract fulfill member inside its container, like any member reference. The
-contract member as a whole can never be copied or moved out of its container;
-its stored members follow their own stances, as members do anywhere. Because
-the reference only borrows, the container must outlive every copy of the
-reference that is passed, stored, or returned, under the ordinary rules:
+contract fulfill member inside its container. Unlike an ordinary member
+reference, it is a [contract lens](contracts.md#passing-a-contract-to-a-function): it
+points at the member but is tied to the whole value that contains the member,
+and through a `dynamic` contract lens, code that can name that value's type
+can get the whole value back with `dynamic outer cast`. The contract member as a whole can never be
+copied or moved out of its container; the contract's stored members follow
+their own stances, as members do anywhere. Because the reference or borrowing
+pointer only borrows, the container must outlive every copy of it that is
+passed, stored, or returned, under the ordinary rules:
 
 ```zax
 pick final : (result : Drawable readonly loan & dynamic)(
@@ -417,6 +407,28 @@ pick final : (result : Drawable readonly loan & dynamic)(
   return first      // a returned loan, tied to the first argument's origin
 }
 ```
+
+A contract lens is tied to the whole value that contains the contract member.
+So when the lens allows replacement, code that gets that value back with
+`dynamic outer cast` can replace the whole value, not just the contract
+member. For the
+[renewal rules](#direct-member-references-cross-a-renewal-boundary), such a
+contract lens therefore counts as a loan of the whole value that contains the
+member, not just of the member:
+
+```zax
+touch final : ()(shape : Drawable writable varying loan & dynamic, size : Float writable loan &) = {
+}
+
+myCircle varying : Circle varying
+touch(myCircle.drawing as dynamic, myCircle.radius)
+// checked like a call that passes myCircle itself with replacement permission,
+// together with a reference to its radius member: touch could replace the Circle
+// that size refers into
+```
+
+An owning contract pointer owns the whole value instead of borrowing it; see
+[owning a value through a contract](contracts.md#owning-a-value-through-a-contract).
 
 ### Optional payloads
 
@@ -891,15 +903,19 @@ the value outlives `stored`. Its declared `last` is a requirement: lending
 
 ## Thread boundary
 
-Ordinary references do not safely cross thread boundaries. A reference does not
-own or synchronize the target path, and the resident instance may be destroyed
-or changed on another thread.
+A reference does not cross to another thread. It neither owns nor locks its
+target, so the target could end, or change, while the other thread uses it. A
+value that holds a reference to something outside itself is therefore not
+[`sendable`](threading.md#sending-a-value-sendable). A borrowing raw pointer
+moves with a value only when it points at something that value owns, as the
+compiler proves or a `fuse` claim states. A local value shared with another
+thread is gated like a global, and the program vouches that it outlives every
+use the other thread makes of it with `safe<thread-outlives>{ ... }`.
 
-Raw pointers may cross when the compiler proves the pointee path, arena,
-provenance, and affinity remain valid; otherwise the boundary requires unsafe
-programmer responsibility. Managed cross-thread ownership uses the applicable
-unique or atomic pointer contract; that still does not make the pointee's
-operations data-race safe.
+Access to shared state is a grant, and a grant borrows from the lock that
+produced it: a grant, or a reference formed through one, that would outlive
+the lock is an ordinary lifetime error, as described for
+[grants](threading.md#rules-every-grant-follows).
 
 ## Costs and guarantees
 

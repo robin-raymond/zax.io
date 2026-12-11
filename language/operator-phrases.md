@@ -385,7 +385,7 @@ MyCombining :: partial U32 {
 }
 ```
 
-Where a scope grants `MyCombining`, `intrinsicValue combines with customValue`
+Where a scope exposes `MyCombining`, `intrinsicValue combines with customValue`
 selects this phrase. Everywhere else it remains unavailable. The phrase still
 belongs to the receiver type, protected phrase signatures stay protected, and a
 later Zax version may reserve a word sequence that a partial already uses,

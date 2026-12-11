@@ -4,10 +4,10 @@
 | --- | --- |
 | Status | Current conceptual design |
 | Audience | Human developers building types from stored components and choosing which component surfaces the container presents |
-| Applies To | Named containment; independent `own`, `preferred`, and `expose`; semantic-indirection boundaries; published data paths; singular and family composition routing and filtering; abstract roles on types, taking them on with `fulfill`, and fulfillment; outer casting and exact-origin proof; costs, diagnostics, formatting, and source stability; not a formal grammar or specification |
+| Applies To | Named containment; independent `own`, `preferred`, and `expose`; semantic-indirection boundaries; published data paths; singular and family composition routing and filtering; abstract roles on types, taking them on with `fulfill`, and fulfillment; outer-result routes; costs, diagnostics, formatting, and source stability; not a formal grammar or specification |
 | Implementation State | Not established by this repository |
-| Owns | The complete programmer-facing composition model; data publication and collisions; expected-type projection; generated behavior exposure and unchanged results; `via`, `tracked via`, `via family`, and `existing`; exact and outer-family fences; composition-specific mapping eligibility; `abstract`, `abstract optional`, `abstract relaxed`, `abstract optional relaxed`, and `fulfill` on types; fulfill members and hook points; partials and published names; the short and long fulfillment forms; roles whose type has roles; routed value fulfillment; the shared mechanical filter used by identity exposure; `outer`, `outer tracked`, `outer cast` and `tracked outer cast` (including role-preserving outer casts of managed pointers and their operand-shaped failure), composition-specific exact-origin proof, and the `safe<exact-origin>` claim |
-| Does Not Own | Contracts, their dispatch, and passing them to functions ([contracts](contracts.md)); ordinary declarations and member lookup ([declarations and bindings](declarations-and-bindings.md)); callable selection and compatible visible prototypes ([function invocation](function-invocation.md)); shared operator discovery and selection ([operators](operators.md)); [structural shape and compatibility](structural-shapes-and-compatibility.md); qualification meaning ([qualifiers](qualifiers.md)); general transfer semantics ([transfer stances](transfer-stances.md)); complete semantic-wrapper behavior ([optional values](optional-values.md), [variants](variants.md), and [unions](unions.md)); reference origin and lifetime ([lifetimes and references](lifetimes-and-references.md)); ordinary lifecycle behavior ([construction and destruction](construction-and-destruction.md)); identity admission and projection ([identity types](identity-types.md)); pointer ownership ([pointers and arenas](pointers-and-arenas.md)); or the reusable claim and unsafe model ([safety and analysis](safety-and-analysis.md)) |
+| Owns | The complete programmer-facing composition model; data publication and collisions; expected-type projection; generated behavior exposure and unchanged results; `via`, `dynamic via`, `via family`, and `existing`; exact and outer-family fences; composition-specific mapping eligibility; `abstract`, `abstract optional`, `abstract relaxed`, `abstract optional relaxed`, and `fulfill` on types; fulfill members and hook points; partials and published names; the short and long fulfillment forms; roles whose type has roles; routed value fulfillment; the shared mechanical filter used by identity exposure; `outer`; and the `safe<exact-origin>` claim on outer-result routes |
+| Does Not Own | Contracts, their dispatch, and passing them to functions ([contracts](contracts.md)); ordinary declarations and member lookup ([declarations and bindings](declarations-and-bindings.md)); callable selection and compatible visible prototypes ([function invocation](function-invocation.md)); shared operator discovery and selection ([operators](operators.md)); [structural shape and compatibility](structural-shapes-and-compatibility.md); qualification meaning ([qualifiers](qualifiers.md)); general transfer semantics ([transfer stances](transfer-stances.md)); complete semantic-wrapper behavior ([optional values](optional-values.md), [variants](variants.md), and [unions](unions.md)); reference origin and lifetime ([lifetimes and references](lifetimes-and-references.md)); ordinary lifecycle behavior ([construction and destruction](construction-and-destruction.md)); identity admission and projection ([identity types](identity-types.md)); pointer ownership ([pointers and arenas](pointers-and-arenas.md)); outer casts and containment paths ([containment paths](containment-paths.md)); or the reusable claim and unsafe model ([safety and analysis](safety-and-analysis.md)) |
 | Source / Provenance | Legacy composition intent, reconciled with current declaration, invocation, operator, transfer, lifetime, construction, identity, and safety design |
 | Supersedes | Legacy composition design formerly published at the repository root |
 
@@ -1038,8 +1038,9 @@ For results:
 - a copied contained result cannot become a complete outer value;
 - an explicit `via` may retain the contained result type when its visible
   prototype declares that type;
-- `tracked via` may explicitly produce an optional outer result through checked
-  outer casting;
+- `dynamic via` may produce an optional outer result, by a checked
+  `dynamic outer cast` of a contained result that carries its containment
+  path;
 - ordinary `via` may produce a non-optional outer result when the selected
   contract proves its origin; and
 - an unproved non-optional outer remapping writes ordinary `via` inside a
@@ -1047,13 +1048,14 @@ For results:
 
 The last form is a provenance claim, not an intent acknowledgement.
 
-For example, suppose `Engine.selectedPeer()` returns an `Engine loan &` whose
-container relationship is not its invocation receiver:
+For example, suppose `Engine.selectedPeer()` returns a reference to some
+engine, not necessarily the one it was called on, and the `Car` wants the car
+that holds that engine:
 
 ```zax
-Engine :: type outer tracked {
-  selectedPeer final : (result : Engine loan &)() = {
-    return locatePeer(_)
+Engine :: type {
+  selectedPeer final : (result : Engine loan & dynamic)() = {
+    return locatePeer(_)     // locatePeer returns an engine formed with as dynamic
   }
 }
 
@@ -1061,23 +1063,39 @@ Car :: type {
   engine own : Engine
 
   checkedPeerOwner final : (result : Car loan & ?)() =
-    tracked via engine.selectedPeer
+    dynamic via engine.selectedPeer   // absent if the peer's containment path shows no Car
 
   safe<exact-origin>{
     claimedPeerOwner final : (result : Car loan &)() =
-      via engine.selectedPeer
+      via engine.selectedPeer         // you vouch the peer resides at Car.engine
   }
 }
 ```
 
-The `tracked via` declaration visibly selects checked immediate outer casting
-and therefore keeps an optional result. The non-optional declaration inside
-`safe<exact-origin>{...}` instead vouches that the returned engine really
-resides at `Car.engine`; a false claim has undefined consequences. When the
-selected language contract proves that result origin, ordinary unmarked `via`
-supplies the non-optional form without tracking or a claim, and the claim
-becomes redundant. Deliberately retaining `tracked via` under that proof
-requires `intent<redundant-outer-tracking>`.
+`dynamic via` casts the contained result outward with a checked
+`dynamic outer cast`, and it requires the contained result to be a dynamic
+reference or pointer (`& dynamic` or `* dynamic`), so that the cast reads its
+containment path. On a reference result it gives an optional reference, as here; on a
+pointer result it gives a same-role pointer that is vacant on failure. The
+declaration inside `safe<exact-origin>{...}` instead vouches that the returned
+engine really resides at `Car.engine`; a false claim has undefined behavior. When the selected language contract proves that result origin,
+ordinary unmarked `via` supplies the non-optional form without a check or a
+claim, and keeping the claim is a redundant-claim error. Keeping `dynamic via`
+on purpose under that proof needs `intent<redundant-outer-check>` around the
+complete declaration:
+
+```zax
+intent<redundant-outer-check>{
+  possibleOwner final : (result : Car loan & ?)() =
+    dynamic via engine.selectedPeer
+}
+```
+
+`dynamic via` applies only to a route whose result mapping performs this
+checked outer cast. It is not a general alternate routing mode. `= existing`
+and automatic `expose` never discover or generate a checked outer-result
+route; a programmer who wants one names it explicitly. Outer casts themselves
+are taught in [Zax containment paths](containment-paths.md#outer-casts).
 
 ## Abstract roles and explicit fulfillment
 
@@ -1501,7 +1519,7 @@ matching. The compiler never makes a mismatch fit by:
 - calling a constructor or a conversion;
 - projecting through a `preferred` member;
 - widening access or mutability, such as turning `readonly` into `writable`;
-- performing an outer cast (see [outer casting](#outer-casting-to-an-immediate-container)); or
+- performing an outer cast (see [outer casts](containment-paths.md#outer-casts)); or
 - creating a temporary value.
 
 A value role can also be fulfilled without adding storage, by routing it with
@@ -1587,8 +1605,8 @@ fulfills a contract's role, the stored member's dispatch must also match; see
 
 A [partial](partials.md) adds declarations to an existing type from outside
 the type's definition. A type's own body sees a partial only when the body
-explicitly grants it, so the type cannot call functions that other modules'
-partials, or ungranted ones, add. When a type needs partials to take
+explicitly exposes it, so the type cannot call functions that other modules'
+partials, or unexposed ones, add. When a type needs partials to take
 part in one of its operations, such as assignment, it declares a **hook
 point**: a member declared with `partial` whose type has roles. Any number of
 partials can fulfill those roles, and the type's own functions call them
@@ -1661,9 +1679,9 @@ and a [`= forbidden family` fence](#fencing-generated-behavior) blocks the
 type's generated, exposed, adopted, and direct declarations of a name. Neither
 rule applies to declarations that a partial adds:
 
-- A partial's declarations are visible only in scopes that grant the partial
+- A partial's declarations are visible only in scopes that expose the partial
   with `expose partial`. If a type publishes `label` through an `own` member
-  and a granted partial also declares `label`, using `label` outside both the
+  and an exposed partial also declares `label`, using `label` outside both the
   type and the partial is an ambiguity error.
 - A `= forbidden family` fence does not stop a partial from adding a function
   with that name. To stop partials from adding functions at all, the type's
@@ -1684,7 +1702,7 @@ ExtraLabel :: partial Item {
 }
 
 show final : ()(item : Item readonly loan &) = {
-  Module.ExtraLabel :: expose partial   // grants ExtraLabel in this block
+  Module.ExtraLabel :: expose partial   // exposes ExtraLabel in this block
   use(item.label)                // error: ambiguous between Item's published label and ExtraLabel's label
 }
 ```
@@ -1721,131 +1739,11 @@ consequences.
 Identity admission, projection, and underlying-operation behavior are defined
 by [identity types](identity-types.md).
 
-## Outer casting to an immediate container
+## Outer casting to a container
 
 Ordinary forwarding already knows its receiver relationship and needs no cast.
-Other code may hold only a reference or pointer to a stored member. An
-**outer cast** starts from that member access and casts outward to its immediate
-container.
-
-### Exact stored-member targets
-
-All outer-cast forms name an exact resident stored-member path:
-
-```zax
-Engine :: type outer tracked {
-  rpm : Integer
-}
-
-Car :: type {
-  engine own : Engine
-  spare : Engine
-}
-
-inspectContainer final : ()(input : Engine loan &) = {
-  safe<exact-origin>{
-    claimed : Car & = input outer cast Car.engine
-  }
-
-  checked : Car & ? = input tracked outer cast Car.engine
-  if ?checked
-    use(checked.)
-
-  invalid := input outer cast Car
-  // error: target must be an exact resident stored-member path
-}
-```
-
-The path resolves duplicate same-typed members and supplies the relationship
-being claimed or tested. A target is never:
-
-- a bare type;
-- a function, including `final` or `once`;
-- an alias;
-- a published short path;
-- a data `via` route; or
-- a generated behavior surface.
-
-The operand is never a contract reference or pointer. Casting outward from a
-contract would recover the concrete type of its container, which
-[Zax contracts](contracts.md) does not allow.
-
-The operations are protected language forms, not overloadable operators.
-Their exact recognition and precedence are recorded by the
-[operator catalog](operator-catalog.md#outer-cast-forms).
-
-### Proved, tracked, and claimed outer casting
-
-Plain `outer cast` is the proof-required safe form. It returns a non-optional
-container reference only when the selected language contract proves that every
-origin reaching the operand is the exact named member path. It requires neither
-tracking metadata nor a runtime relationship check. If that contract does not
-establish the proof at this site, the declaration is rejected rather than
-silently changing result type or runtime mechanism.
-
-Inside `safe<exact-origin>{...}`, the same plain cast uses the named member
-offset because the programmer vouches for the provenance. A false claim has
-undefined behavior. When a later contract proves the origin, the programmer
-deletes the enclosure and the cast underneath is already correct.
-
-`tracked outer cast` is the checked runtime form. It validates one immediate
-relationship at runtime and reports failure in the shape of its operand:
-
-```zax
-checked : Car & ? = engineReference tracked outer cast Car.engine       // reference in, optional out
-checkedOwner : Car * strong = engineOwner tracked outer cast Car.engine  // pointer in, vacant on failure
-```
-
-- A reference operand produces an optional reference, because a reference
-  cannot be vacant.
-- A pointer operand produces a pointer of the same role that is vacant on
-  failure, like a failed ownership claim or weak acquisition.
-
-The check needs a way to know where the member lives. Ordinarily the member type
-supplies it by being declared `outer tracked`. A managed pointer whose outward
-step reaches its allocation root needs no such declaration: its control block
-already knows the root and its type, so the check compares the target with the
-root's member offset.
-
-The operation remains a tracked, checked operation even when static analysis
-happens to know that the result is present.
-
-### Managed pointers keep their role
-
-An outer cast on a `strong` or `weak` pointer produces a pointer of the same
-role that shares the operand's control block:
-
-```zax
-car : Car * strong = makeCar()
-engine : Engine * strong = inner car.engine
-
-sameCar : Car * strong = engine outer cast Car.engine   // one more strong owner of the same Car
-```
-
-This is how an [interior pointer](pointers-and-arenas.md#interior-pointers)
-returns to its container without losing ownership. The proved, tracked, and
-claimed forms keep their usual meaning. A false `safe<exact-origin>` claim
-cannot corrupt ownership accounting, because the result shares the operand's
-real control block; only its target place would be wrong.
-
-Temporaries and references whose origin has expired are ineligible for all
-forms. No outer cast revives an ended resident instance.
-
-These operations apply the reusable claim and proof model in
-[safety and analysis](safety-and-analysis.md). Their reference origins and
-lifetimes remain governed by
-[lifetimes and references](lifetimes-and-references.md#published-paths-and-outer-casts).
-
-An outer cast crosses one immediate boundary at a time. Reaching a
-grand-container requires another cast from the newly obtained immediate
-container.
-Possible nested-path sugar is future work and must not imply arbitrary ancestor
-discovery.
-
-### Static exact-origin proof
-
-Runtime tracking is unnecessary when the selected language contract mandates a
-proof that every origin reaching this cast site is the exact named member path:
+Other code may hold only a reference or pointer to a stored member and need
+the container around it:
 
 ```zax
 Engine :: type {
@@ -1853,163 +1751,25 @@ Engine :: type {
 }
 
 Car :: type {
-  engine : Engine
+  engine own : Engine
 }
 
 inspectKnownCar final : ()(car : Car readonly loan &) = {
-  engine : Engine readonly & = car.engine
-  sameCar : Car readonly & = engine outer cast Car.engine
-  use(sameCar)
+  engine : Engine readonly loan & = car.engine
+  sameCar : Car readonly loan & = engine outer cast Car.engine   // proved: engine can only be car.engine
+}
+
+inspectCarried final : ()(engine : Engine readonly loan & dynamic) = {
+  checked : Car readonly loan & ? = engine dynamic outer cast Car  // checked against the path engine carries
 }
 ```
 
-At this site, `engine` can only have come from `car.engine`. Under a selected
-contract that requires this analysis, the safe unmarked cast produces a
-non-optional result without `Engine outer tracked` or a runtime relationship
-check.
-
-Proof is about origins that can reach the cast site, not every value of the
-member type in the universe. An importer constructing an unrelated standalone
-`Engine` does not matter if that value cannot flow into `inspectKnownCar`.
-Conversely, same-typed sibling members, arbitrary `Engine &` parameters,
-callbacks, raw pointers, opaque ingress, or an exported API that accepts
-standalone engines may prevent the exact-path proof because a different origin
-can reach the cast.
-
-This initial site-specific analysis is a conceptual proof model rather than a
-finished formal algorithm. Source validity follows the selected contract:
-
-| Situation | `outer cast` | `tracked outer cast` | `outer cast` inside `safe<exact-origin>` |
-| --- | --- | --- | --- |
-| Selected-contract exact-origin proof succeeds | Produces the non-optional container reference | Requires `intent<redundant-outer-tracking>` to retain the optional tracked operation | Redundant claim is an error |
-| Selected contract does not mandate or establish that proof | Error | Performs the checked operation | Produces the non-optional result under the programmer's claim |
-| Source selects a stronger extension contract whose proof succeeds | Produces the non-optional result under that selected contract | Requires the same intent acknowledgement | Redundant claim is an error under that contract |
-| The exact relationship is proved false | Error | Produces absence or vacancy under its checked semantics | Error; a claim cannot contradict a known fact |
-
-A compiler may use extra private analysis to optimize or advise. Without a
-selected contract that makes the proof part of source semantics, it cannot make
-plain `outer cast` portable or reject a claim another conforming compiler still
-requires; it may report that it can verify the claim, as
-[safety and analysis](safety-and-analysis.md#asking-a-compiler-to-verify-a-claim)
-describes. For the same reason, private proof cannot require an intent
-acknowledgement around `tracked outer cast`.
-
-### Deliberately retaining redundant tracking
-
-When selected-contract proof makes the plain operation available, `tracked`
-strongly resembles a mistaken request for runtime work and an optional result.
-The ordinary repair is to use the proved non-optional operation:
-
-```zax
-TrackedEngine :: type outer tracked {
-}
-
-TrackedCar :: type {
-  engine : TrackedEngine
-}
-
-inspectKnownTrackedCar final : ()(car : TrackedCar loan &) = {
-  engine : TrackedEngine & = car.engine
-  knownCar : TrackedCar & = engine outer cast TrackedCar.engine
-  use(knownCar)
-}
-```
-
-A programmer may instead deliberately preserve the tracked optional contract:
-
-```zax
-inspectPossiblyKnownCar final : ()(car : TrackedCar loan &) = {
-  engine : TrackedEngine & = car.engine
-
-  possibleCar : TrackedCar & ? =
-    intent<redundant-outer-tracking>{
-      engine tracked outer cast TrackedCar.engine
-    }
-}
-```
-
-Without that acknowledgement, the redundant tracked expression is an intent
-error. The acknowledgement preserves the optional result and accepts the
-`outer tracked` representation and lifecycle costs. Like every intent
-acknowledgement, it does not force a physical metadata read; ordinary as-if
-optimization remains available.
-
-If the selected contract does not establish exact origin, tracking is not
-redundant: write `tracked outer cast` directly, and the acknowledgement is
-inapplicable. A compiler's stronger private proof may optimize or advise, but
-cannot make otherwise portable tracked source require intent.
-
-The same three-way distinction applies to outer result provenance in `via`:
-
-- when the selected contract proves the outer result origin, ordinary unmarked
-  `via` produces the non-optional outer result;
-- `tracked via` explicitly selects tracked checking and an optional outer result;
-- without contract-required proof, the programmer writes ordinary `via`
-  inside `safe<exact-origin>{...}` for an unchecked non-optional outer result,
-  even if this compiler privately proves the origin;
-- an explicitly selected extension may make its stronger proof canonical; and
-- a `via` provenance claim that is proved false is always an error.
-
-When selected-contract proof makes ordinary `via` available, deliberately
-retaining the optional tracked route uses the same category around the complete
-declaration:
-
-```zax
-intent<redundant-outer-tracking>{
-  possibleOwner final : (result : Car loan & ?)() =
-    tracked via engine.selectedPeer
-}
-```
-
-`tracked via` applies only to a route whose result mapping performs this checked
-immediate outer cast. It is not a general alternate routing mode. `= existing`
-and automatic `expose` do not silently discover or generate tracked outer-result
-work; a programmer who wants it must name the route explicitly.
-
-### `outer tracked` costs and lifecycle
-
-`outer tracked` explicitly permits compiler-owned hidden representation and
-lifecycle bookkeeping:
-
-```zax
-Engine :: type outer tracked {
-}
-```
-
-The metadata describes the current resident instance's placement. It is not
-ordinary user state copied unchanged from a source value. A standalone `Engine`
-and an engine resident at `Car.engine` have different placement relationships.
-
-For structural reasoning, `outer tracked` contributes one hidden component at
-the tracked value's relative root. The component is atomic: flattening never
-enters its implementation. Aligned components with the same placement-metadata
-contract may participate in safe compatibility even when the outer nominal
-identities differ. A missing, misaligned, or semantically different component
-prevents safe shape/layout compatibility.
-
-An anchor may begin after an outer tracking component when the destination is
-untracked. If an anchored region contains a nested tracking component, the
-destination must expect a compatible component at that same relative position.
-A same-storage compatible reference shares the resident tracking state; a
-by-value destination establishes corrected state for its new placement. See
-[Zax structural shapes and compatibility](structural-shapes-and-compatibility.md#outer-tracked-participates-in-structure).
-
-Ordinary construction, copy, move, and replacement establish the destination's
-current metadata. Moving a complete container preserves its internal immediate
-relationships in the destination. Removing a member from a container does not
-retain the source relationship. Replacement ends the old resident relationship
-and establishes the successor's relationship; references to the old resident
-remain invalid.
-
-A `tracked outer cast` or `tracked via` route has checked optional semantics and
-may perform runtime work. A contract-proved cast or route does not require
-tracking when written in its ordinary plain form. An intent-acknowledged tracked
-operation retains the optional contract and permission for tracking costs. The
-design does not promise a single stored pointer, a particular metadata block, or
-any other backend representation. Ordinary as-if optimization may remove a
-redundant metadata read only when doing so cannot change the optional result or
-other observable behavior. Raw byte relocation cannot be assumed to preserve a
-valid tracked relationship.
+A member does not record where it is stored, so getting from a member back to
+its container needs a proof, a `safe<exact-origin>` claim, or something the
+reference or pointer carries at run time, such as the member's containment
+path. Publishing a member with `own` does not change this. The complete forms, what the recovered container may do, and
+their costs are taught in
+[Zax containment paths](containment-paths.md#outer-casts).
 
 ## Costs
 
@@ -2023,7 +1783,7 @@ Programmers must be able to discover:
 - by-value member extraction performed by preferred projection;
 - outer and member copies performed by explicit wrappers;
 - especially expensive `deep` member mapping;
-- tracked runtime work and hidden state permitted by `outer tracked`;
+- the run-time check performed by a `dynamic via` route;
 - additional callable surface generated by `expose`; and
 - source compatibility deliberately coupled through family adoption; and
 - source compatibility risk introduced by published names and preferred routes.
@@ -2074,21 +1834,18 @@ Required composition diagnostics include:
 - reach-through construction of a member declared `own`;
 - an outer-wrapper mapping whose remaining container cannot be destroyed in a
   valid terminal-member state;
-- an outer cast whose target is not an exact resident stored-member path;
-- a plain `outer cast` for which the selected contract does not establish
-  exact-origin proof;
-- `tracked outer cast` or `tracked via` without the required `outer tracked`
-  capability, or with a result shape that does not match its operand (an
-  optional reference for a reference operand, a same-role pointer for a pointer
-  operand);
-- selected-contract proof making `tracked outer cast` or `tracked via`
-  redundant without `intent<redundant-outer-tracking>`;
-- a redundant `safe<exact-origin>` claim when selected-contract proof
-  requires the plain form;
-- a plain `outer cast` or non-optional `via` with neither contract proof nor
-  a `safe<exact-origin>` claim;
-- a provenance claim proved false; and
-- an outer cast from a temporary or expired origin.
+- `dynamic via` on a contained result whose dispatch is not `dynamic`, or with
+  a result that is not optional;
+- selected-contract proof making `dynamic via` redundant without
+  `intent<redundant-outer-check>`;
+- a redundant `safe<exact-origin>` claim on a route when selected-contract
+  proof requires the plain form;
+- a non-optional outer-result `via` with neither contract proof nor a
+  `safe<exact-origin>` claim; and
+- a route provenance claim proved false.
+
+Outer-cast diagnostics are listed in
+[containment paths](containment-paths.md#diagnostics).
 
 Exact diagnostic identifiers and presentation remain future diagnostics work.
 
@@ -2105,11 +1862,9 @@ Canonical formatting:
   compiler rejects any other position);
 - presents callable `via` targets as ordinary member paths and operator targets
   with their structured operator names;
-- writes checked outer-result routing as `tracked via`;
+- writes checked outer-result routing as `dynamic via`;
 - keeps `existing family`, `via family`, and `forbidden family` together as
   declaration states; and
-- writes the type capability as `outer tracked` and the operation forms as
-  `outer cast` and `tracked outer cast`;
 - writes optional relaxed roles as `abstract optional relaxed`.
 
 The position of these words among all other declaration words is defined by
@@ -2138,12 +1893,10 @@ The following changes are source- or behavior-visible:
 - adding an outer family fence conflicts with every declaration in that visible
   family, regardless of source provenance;
 - changing a physical path may break `via`, `fulfill`, and outer-cast targets;
-- adding identity data may make some exposure mappings ineligible;
-- adding or removing `outer tracked` changes representation and lifecycle cost;
-  and
+- adding identity data may make some exposure mappings ineligible; and
 - selecting a contract that newly requires exact-origin proof may require a
-  tracked operation to become plain or gain
-  `intent<redundant-outer-tracking>`.
+  `dynamic via` route to become plain `via` or gain
+  `intent<redundant-outer-check>`.
 
 None of these changes is resolved by declaration or source order.
 
@@ -2169,10 +1922,8 @@ It does not establish:
 - generalized parameter-origin result contracts beyond receiver `self`;
 - local or flow-scope `own`;
 - generalized delegation through semantic indirection;
-- automatic nested outer casting;
-- a final mandatory set of static outer-origin proof algorithms;
 - reflection identities for published, generated, or fulfilled surfaces; or
-- one representation for generated wrappers or `outer tracked`.
+- one representation for generated wrappers.
 
 Future work may add those facilities only without turning publication into
 storage, making projection drive discovery, weakening explicit fulfillment,

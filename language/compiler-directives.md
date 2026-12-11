@@ -383,6 +383,8 @@ directives.
 | `always`, `never` | Unchecked promise | `if`/`else` branch slot, `case` slot; `never` also unattached | [Core flow control](core-flow-control.md#branch-hints-and-path-promises), [switch](switch.md#case-hints-and-promises) |
 | `deprecate` | Semantic control | Attached; range | [This page](#deprecating-declarations) |
 | `export` | Semantic control | Attached; range | [Namespaces and modules](namespaces-and-modules.md#exporting-with-directives) |
+| `threaded` | Semantic control: an exported function may be called from any thread | Slot after `final` | [Threading](threading.md#libraries-exported-as-binaries) |
+| `lock-free` | Unchecked promise: a `once` value that a thread can reach is still built on one thread, so its construction needs no guard | Slot after `once` | [Threading](threading.md#once-values-and-startup) |
 | Panic controls (`panic`) | Unchecked promise when disabling | Attached; range | [Safety and analysis](safety-and-analysis.md#controlling-panic-checks) |
 | `verify` | Verification request: asks the named `x-` compiler to keep proving the `safe<...>` claim below | Attached to a `safe<...>{ }` enclosure | [Safety and analysis](safety-and-analysis.md#asking-a-compiler-to-verify-a-claim) |
 | `safe-verification` | Verification request: sets whether verification findings are off, lint, or errors, with a separate `wellformed=` level | Unattached at the start of an import statement's body, before any injected declaration, for that imported instance; range | [Safety and analysis](safety-and-analysis.md#how-loudly-findings-are-reported) |

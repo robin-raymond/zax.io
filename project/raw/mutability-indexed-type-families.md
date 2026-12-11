@@ -7,7 +7,7 @@
 | Applies To | Preserved legacy motivation and a candidate framing for distinct mutable and immutable implementations under one named family |
 | Owns | Provenance, use cases, current constraints, unresolved questions, activation pressure, and retirement criteria |
 | Does Not Own | Accepted indexed-family behavior or current qualifier/structural semantics |
-| Source / Provenance | Distinct mutable/immutable implementation proposals formerly in `mutable.md`, recovered during work item `004` promotion review and reframed through language-maintainer discussion; work item `020` composition constraints; work item `038` (declaring which qualifiers a type allows) |
+| Source / Provenance | Distinct mutable/immutable implementation proposals formerly in `mutable.md`, recovered during work item `004` promotion review and reframed through language-maintainer discussion; work item `020` composition constraints; work item `038` (declaring which qualifiers a type allows); work item `045` (a mutable variant inside an immutable container and containment-path recovery) |
 
 ## Reading posture
 
@@ -275,6 +275,55 @@ Defaults do not override the variant carried by a source or referent.
 An immutable variant remains recursively immutable over its contained values
 under ordinary safe behavior. Different layout does not weaken that guarantee.
 
+### A mutable variant stored inside an immutable container
+
+Today a member reached through an `immutable` container is itself `immutable`,
+so `writable` access to it changes nothing, and a dynamic reference's access
+carries outward through its
+[containment path](../../language/containment-paths.md#what-a-recovered-container-may-do)
+without harm. A separately laid-out mutable variant stored by value inside an
+immutable container would change that. The path to such a member must be
+`readonly`, or code could modify inside an immutable value, and that
+`readonly` is forced rather than chosen.
+
+The accepted direction for that future case is to let the forced `readonly`
+behave exactly like a chosen one. The access on a dynamic reference is the most
+it grants at every level, so any container recovered through such a member is
+`readonly`, even a mutable container further out:
+
+```zax
+// Illustrative only: assumes a future type with separate mutable and immutable variants
+Garage :: type {
+  car : Car immutable           // holds its Engine in a separate mutable variant
+}
+
+myGarage : Garage mutable
+view : Engine readonly loan & dynamic = myGarage.car.engine as dynamic   // readonly is forced here
+// any Garage recovered through view is readonly too
+
+carView : Car immutable writable loan & dynamic = myGarage.car as dynamic
+// code that needs the writable Garage holds a reference above the forced readonly
+```
+
+This fails safe: a deliberately `readonly` reference can never hand back a
+`writable` container, because the reference's type cannot show whether its
+`readonly` was forced or chosen. The cost is lost authority in a rare
+three-level case, and holding a reference to a place above the forced
+`readonly` avoids it.
+
+Current design already has this case. A member explicitly declared `mutable`
+inside an `immutable` container keeps its declaration, its path through the
+container is `readonly`, and that `readonly` carries outward through a
+containment path. A separate mutable variant would follow the same rule, so it
+needs no new one.
+
+The alternative, forbidding a mutable variant inside an immutable container so
+that `readonly` is never forced, was considered and set aside: it removes a way
+to model data by value and has no workaround.
+
+Activate together with this file's other questions, whenever separate variants
+are designed.
+
 ## Identity and compatibility questions
 
 Future work must distinguish:
@@ -393,6 +442,29 @@ allowed combination of a `mutable` or `immutable` source in a `final` or
 operations for it.
 
 *Provenance:* work item `038` review, maintainer direction.
+
+### The maintainer's direction on separately named variants
+
+The maintainer considered the Objective-C pattern of two named types for one
+concept, `MutableDictionary` and `Dictionary` (immutable), which Zax might
+express as `Dictionary mutable` and `Dictionary immutable` being completely
+split types. The direction is not to do that:
+
+```zax
+// illustrative: the forms the direction weighs
+table : MutableDictionary immutable     // tolerable: a mutable kind frozen in this place
+table : ImmutableDictionary mutable     // not acceptable: claims mutability the name denies
+```
+
+`immutable` can never become `mutable`, but `mutable` can become `immutable`,
+so a name that promises immutability and a qualifier that grants mutability
+contradict each other, while the reverse only narrows. Raw work on the split
+should therefore focus on how a type can be forced to carry `immutable` by
+declaration, as in the `qualifiers immutable` sketch above, rather than on two
+separately named variants. This does not by itself reject distinct
+representations for the two forms; it rejects naming them as two types.
+
+*Provenance:* maintainer direction recorded during work item `046`.
 
 ## What this input does not decide
 

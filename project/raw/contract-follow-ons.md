@@ -3,17 +3,18 @@
 | Field | Value |
 | --- | --- |
 | Status | Raw future-work input / non-authoritative |
-| Audience | Future work on dispatch internals, owning pointers to a contract, recovering a concrete type from a contract reference, partials and contracts, and splitting a type's implementation |
+| Audience | Future work on dispatch internals, contract owners and getting the concrete type back, partials and contracts, and splitting a type's implementation |
 | Applies To | Questions about contracts that current design deliberately leaves open |
 | Owns | Preserved direction, representative source, open questions, activation pressure, and retirement criteria for those questions |
 | Does Not Own | Current contract behavior ([Zax contracts](../../language/contracts.md)); roles and fulfillment on types ([composition](../../language/composition.md#abstract-roles-and-explicit-fulfillment)); partials ([Zax partials](../../language/partials.md)) |
-| Source / Provenance | Maintainer direction recorded during work item `042`; open questions and captures recorded during work item `043`, 2026-11-30 |
+| Source / Provenance | Maintainer direction recorded during work item `042`; open questions and captures recorded during work item `043`, 2026-11-30; owning contract pointers and `dynamic outer cast` promoted, and their remaining questions captured, during work item `044`, 2026-12-02; static lens recovery and the recovery test settled, and the non-`loan` recovery and static owner questions captured, during work item `045`, 2026-12-05 |
 | Supersedes | The raw input on contracts and dynamic contract values, whose settled questions now live in current design |
 
 ## Why this input exists
 
 [Zax contracts](../../language/contracts.md) defines contract declarations,
-taking contracts on, static and dynamic dispatch, contract references, and
+taking contracts on, static and dynamic dispatch, contract references and
+contract lenses, owning contract pointers, `dynamic outer cast`, and
 `satisfies`. Several questions were deliberately left for later. This file
 keeps them, with examples, so they are not lost.
 
@@ -22,23 +23,33 @@ design; forms marked as invented do not exist.
 
 ## Dispatcher internals
 
-The dispatcher is a table, one for each pair of container type and contract.
-Current design promises:
+The dispatcher is a table, one for each fulfill member: a type with two
+fulfill members of the same contract has two dispatchers. Current design
+promises:
 
 - dynamic dispatch adds no storage to a container;
 - a dynamic reference or pointer holds its dispatcher, and therefore takes
   more space than an ordinary one;
 - a bound callable value taken from a dynamically dispatched member holds the
-  dispatcher as well; and
+  dispatcher as well;
+- a dispatcher can also hold where the original value starts relative to the
+  contract member, the original type's destructor and how to free it, and the
+  check that `dynamic outer cast` uses; and
 - no ABI is promised. Dispatcher and dynamic-reference layout are fixed only
   when compiling to a defined ABI, never within one compilation.
 
 Still open, and not programmer-visible unless an ABI is chosen:
 
 - the dispatcher's layout and how value roles are read through it, for example
-  as an offset into the container;
+  as an offset into the container; one possible layout reserves the first
+  entries for the owner and recovery entries, so that the first role entry
+  comes third;
 - whether dispatchers for one container type are shared or merged across
-  contracts; and
+  contracts;
+- how `dynamic outer cast` checks the type when one dispatcher has copies in
+  separately linked code. The check must still succeed for every copy, so
+  current design promises a correct check, not a single pointer comparison;
+  and
 - any further restrictions found while implementing dispatch.
 
 C++ virtual interop remains a separate adapter and ABI concern; a dynamic
@@ -47,67 +58,90 @@ contract reference is not a C++ virtual call.
 Activate when dispatch is implemented, an ABI for contracts is designed, or a
 measured cost needs a layout promise.
 
-## Recovering the concrete type
+## Recovering a value that is not `loan` from a contract owner
 
-Inside code that received a contract with `as dynamic`, the concrete type of
-the container is unknown, and going back to static dispatch is an error. Two
-routes could recover it, and both are denied for now.
-
-**`outer cast` from a contract reference.** It would name the container type
-and member, as an outer cast does for ordinary members. For a dynamic
-reference that means going from dynamic back to static. It depends on the
-tracking and exact-origin model in composition, which is complex.
+A contract member is always pinned, so a contract owner's pointed-to value is
+`loan`, and the value recovered from it stays `loan`:
 
 ```zax
-// Illustrative only
-paint final : ()(shape : Drawable readonly loan & dynamic) = {
-  circle : Circle readonly & = shape outer cast Circle.drawing          // error in current design
-  maybe : Circle readonly & ? = shape tracked outer cast Circle.drawing // error in current design
-  claimed : Circle readonly & = shape unsafe outer cast Circle.drawing  // invented: a conceivable unsafe form
+// Current design
+shapeOwner : Drawable loan * dynamic unique = takeShape()
+found : Circle loan * unique = shapeOwner dynamic outer cast Circle as move
+consumeCircle(found. as move)      // error: the Circle is loan
+```
+
+A heterogeneous collection of owned shapes cannot recover a `Circle` and move
+it out by value. Carrying a second, hidden stance that applies only after
+recovery was considered and rejected: the pointer's type would not show the
+authority it grants, and it would weaken what `loan` promises.
+
+Activate when a collection of owned values of different types needs elements
+moved out by value after their concrete type is recovered. Any design must
+keep the stance visible in a type.
+
+## Static owners
+
+Static contract owners, such as `Drawable loan * static unique`, and static
+pointers to ordinary types used as owners, do not exist. Owners are stored in
+members, arrays, and collections, and a collection of static owners could hold
+owners for only one concrete type or containment path, which its own type
+could not name. A generic parameter names it.
+
+```zax
+// Illustrative only; static owners do not exist
+keepOne final : ()(shape : Drawable loan * static unique) = {
+}
+
+// Current design: the same need, written as a generic over the typed owner
+keepOne$ final : (Shape : Drawable)()(shape : Shape * unique) = {
 }
 ```
 
-A checked form would need a way to test the dispatcher's container type at
-runtime. An `unsafe` form would trust the programmer.
+Activate when a function that takes ownership, destroys the value without
+storing it, and needs a copy for each type cannot reasonably be written as a
+generic.
 
-**Reflection.** Asking a dynamic reference for its concrete type may belong to
-reflection; see [reflection](reflection.md).
+## Erasing a contract owner into `OpaqueOwner`
 
-Activate when code holding a dynamic contract reference genuinely needs the
-concrete container, and passing the container separately is impractical.
-
-## Owning pointers to a contract
-
-Current design rejects owning pointers to a contract: a contract pointer or
-reference only borrows a fulfill member inside its container. The maintainer
-does not consider this a permanent limit. A dynamic owning pointer could hide
-its container's concrete type, provided the dispatcher also records how to
-destroy and free the whole container. It would have to be dynamic, because a
-static pointer has no dispatcher to hold that entry.
+Current design lets an owning contract pointer be erased into an
+`OpaqueOwner`. The opaque owner keeps the interior target, as it does for any
+interior pointer, and recovery to a contract owner is expected to restore the
+dispatcher:
 
 ```zax
-// Illustrative only; owning contract pointers do not exist
-myCircleOwner : Circle * unique = @
-shapeOwner : Drawable * unique dynamic = myCircleOwner as last   // the Circle's type is hidden
-// destroying shapeOwner destroys and frees the whole Circle through the dispatcher
-// a Drawable * strong dynamic pointer could share ownership by the same route
+// Illustrative only; the recovery details are not designed
+shapeOwner : Drawable loan * dynamic strong = inner mySharedCircle.drawing as dynamic
+opaque : OpaqueOwner strong = shapeOwner
+again : Drawable loan * dynamic strong = opaque   // restores the dispatcher?
+back : Circle * strong = opaque                   // the whole Circle, or a mismatch?
 ```
 
-Questions to settle:
+Still open: what the opaque owner's type witness records (the original type,
+the fulfill member, or both), and which typed or contract destinations
+recovery accepts.
 
-- which owning roles apply (`unique`, `unique shareable`, `strong`, `weak`),
-  and how a control block and the dispatcher coexist;
-- whether the concrete type can be restored, as the existing opaque owners
-  allow, and whether that is checked or `unsafe`; this overlaps with
-  [recovering the concrete type](#recovering-the-concrete-type);
-- how the pointed-to container is constructed and destroyed when the contract
-  member is not at offset zero; and
-- whether static dispatch can ever apply, given that the concrete type is
-  hidden.
+Activate when a program erases contract owners, or when `OpaqueOwner` layout
+is designed.
 
-Activate when a program needs to own values of many types through one
-contract, for example a collection of `Drawable` owners of different concrete
-types.
+## A shorter spelling for a vacant contract pointer
+
+A vacant contract pointer is formed from a vacant typed pointer, because
+something has to supply the dispatcher and the Nothing instance:
+
+```zax
+// Current design
+emptyShape : Drawable loan * dynamic unique = (: Circle * unique).drawing as dynamic as last
+
+// Illustrative only; invented shorthand
+emptyShape : Drawable loan * dynamic unique = nothing Circle
+```
+
+A shorthand must mean exactly the same as the long form: a vacant owner with
+`Circle`'s dispatcher. `Circle as nothing` was also raised and is less
+suitable: `as` after a value means a stance, a dispatch choice, or a
+conversion, and here it would be applied to a type instead.
+
+Activate when the long form is a burden in real code.
 
 ## Requiring a fixed function for a type's role
 

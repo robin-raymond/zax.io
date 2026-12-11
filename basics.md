@@ -111,7 +111,7 @@ yield suspend
 
 This remains a legacy keyword inventory rather than an authoritative catalog.
 Current pointer ownership uses `unique`, `shareable`, `strong`, `weak`, and
-pointer-layer `atomic`; interior pointers are ordinary `strong` or `weak`
+pointer-layer `threaded`; interior pointers are ordinary `strong` or `weak`
 pointers formed with `inner`. The former pointer meanings of `own`,
 `handle`, `hint`, `lease`, and `collect` are superseded; any future `own` use for
 composition is a separate unresolved concept.

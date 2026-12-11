@@ -544,12 +544,39 @@ On the type-use side, read outward from the base type:
 7. then the independently qualified outer layer, when another layer follows,
    with its own pointer kind words, qualifiers, and stance; an array layer is
    written as its dimensions, then any storage clause, then its qualifiers,
-   then its stance. On a reference or pointer to a contract, the programmer
-   writes the dispatch, `static` or `dynamic`, right after `&` or `*`, as in
-   `Drawable readonly loan & dynamic`; a function parameter may leave it out to
-   let callers choose. The dispatch is the only word a reference layer carries,
-   and on a pointer it comes first after `*`;
+   then its stance. The dispatch, `static` or `dynamic`, comes right after `&`
+   or `*`, as in `Drawable readonly loan & dynamic` or
+   `Engine readonly loan & dynamic`. On a reference or pointer to a contract,
+   you must write the dispatch, except that you may leave it out on a borrowing
+   contract parameter to let callers choose; on an owning contract pointer you
+   always write `dynamic`. On a reference or pointer to an ordinary type,
+   leaving the dispatch out means it holds only the address and uses no
+   [containment path](containment-paths.md#dispatch-on-references-and-pointers),
+   neither per copy nor carried.
+   The dispatch is the only word a reference layer carries, and on a pointer it
+   comes first after `*`, before the ownership role or pointer stance, as in
+   `Engine * dynamic strong` or `Engine * dynamic last`;
 8. for a by-value parameter or result, `via` after the stance.
+
+After a function's parameter list, the words describing the receiver and how
+a binding stores it come in this order:
+
+1. `bound` or `unbound`;
+2. the access qualifiers and stance of `_`;
+3. the receiver's dispatch, `static` or `dynamic`;
+4. a receiver-lifetime role: `unique`, `strong`, or `weak`;
+5. `threaded`, with its parentheses when written;
+6. `concurrent` or `granted`, when the function declares how threads may call
+   it.
+
+```zax
+owningCar final : (result : Car readonly loan & ?)() bound readonly dynamic = { }
+wideSlot : (result : Car readonly loan & ?)() bound readonly dynamic strong threaded
+```
+
+This mirrors a pointer type such as `Drawable readonly loan * dynamic strong threaded`:
+the words describing the value come first, then the dispatch, then the
+ownership role.
 
 The markers are spaced differently. `?` attaches to the name, qualifier, or
 stance word before it, and is spaced only after other punctuation, as in
@@ -1322,11 +1349,11 @@ pointee:
 
 ```zax
 sole : MyValue * unique
-shared : MyValue * strong atomic
+shared : MyValue * strong threaded()
 member : Member * weak
 ```
 
-`unique`, `shareable`, `strong`, `weak`, and pointer-layer `atomic`
+`unique`, `shareable`, `strong`, `weak`, and pointer-layer `threaded`
 do not rewrite `MyValue` or `Member` qualifications. Their complete ownership
 and ordering grammar is defined by the pointer owner.
 
@@ -1389,12 +1416,23 @@ terminal forwarding are defined by
 
 Immutable qualification addresses value change, not lifetime, shared backing
 storage, synchronization, safe transfer, allocation, or reference-count safety.
-It may make sharing easier but is not a complete thread-safety guarantee.
+An `immutable` path to a value that is mutable elsewhere only promises that
+nothing changes the value while the path is held, so it does not make the value
+safe to share between threads.
 
-Lifetime management must independently ensure that an instance outlives every
-reference to it. Mutable shared state requires synchronization. An
-`unsafe pliable` path can additionally invalidate assumptions made by other
-aliases and requires particular caution across threads.
+Data that became `immutable` while exactly one owner held it, handed over with
+`as last` while no reference into it was still in use, is different: no
+writable path to it survives, so every thread may read it without a lock. Even
+then, copying or ending a local `strong` member inside it changes a count, and
+counts as a write. [Zax threading](threading.md#immutable-data-shared-without-a-grant)
+describes both rules.
+
+Shared mutable state is reached through a grant, or through `concurrent`
+operations that protect themselves. A grant never adds write access: `readonly`
+and `immutable` keep their meaning on a granted path, as
+[gates and grants](threading.md#sharing-a-value-gates-and-grants) describes.
+An `unsafe pliable` path can change a value that other threads read without a
+lock because it is `immutable`, so they may see it change mid-read.
 
 ## Structural compatibility
 

@@ -116,6 +116,38 @@ what happens. Revisit with the owner's teaching refresh.
 
 - **Provenance:** work item 038 cold reads, 2026-11-14.
 
+### Older passages found by the work-item 045 reviews
+
+Unchanged text near the sections 045 rewrote. Each is one concrete passage the
+reviews could not follow; none was rewritten, because it lies outside the
+promotion. Revisit with the owner's teaching refresh.
+
+- **`language/contracts.md`, "Static and dynamic dispatch" and Costs:** the
+  dispatcher in `myLedger.naming.rename("x")` is called "`Ledger`'s
+  dispatcher" although there is one per fulfill member. "Dynamic dispatch
+  makes every role use indirect" ignores the static copy reached through a
+  dispatcher in the `relabel` example.
+- **`language/contracts.md`, "Changing an owner's role":** "Moving between
+  `unique` and an owning raw pointer always works" reads as unconditional.
+- **`language/pointers-and-arenas.md` and `language/transfer-stances.md`, the
+  `install` example:** `relocate(device. as move)` follows
+  `registry.adopt(device as move)`, so vacancy is a second explanation for the
+  error that the example attributes to pinning.
+- **`language/pointers-and-arenas.md`, "What the root allows":** "root" names
+  the pointer at the start of `inner`, while "allocation root" elsewhere names
+  the allocated outer value.
+- **`language/pointers-and-arenas.md`, opaque observer recovery:** "the
+  recorded `immutable` or `final` truth" uses specification wording.
+- **`language/composition.md`, "Forwarding values, stances, and results":**
+  "orthogonal results pass through unchanged" does not say which results are
+  orthogonal.
+- **`language/pointers-and-arenas.md`, "Stances on pointed-to values":** "A
+  borrowing raw-pointer parameter, result, member, or type alias must write
+  the pointed-to value's stance" makes the declaration the actor.
+
+- **Provenance:** work item 045 comprehension and sentence-level reviews,
+  2026-12-05.
+
 ### Older passages found by the work-item 039 cold read
 
 Unchanged text near the sections 039 rewrote. Each is one concrete passage
@@ -123,10 +155,11 @@ that a cold reader could not follow; none was rewritten, because it lies
 outside the promotion. Revisit with the owner's teaching refresh.
 
 - **`language/function-invocation.md`, "Minted implementation model", the
-  composition `via` part:** "selected-contract proof", "`outer tracked`
-  capability", "thin adapter", "exact family anchor", and "data `via`" are
-  used without definition. A one-paragraph handoff to composition would serve
-  the reader better.
+  composition `via` part:** "selected-contract proof", "thin adapter", "exact
+  family anchor", and "data `via`" are used without definition. A
+  one-paragraph handoff to composition would serve the reader better. (The
+  outer-result passage was rewritten for `dynamic via` during work item 045;
+  the rest of the part was outside that change.)
 - **`language/function-invocation.md`, "Visible defaults and compatible
   implementations", opening:** "not layered under `configuredTimeout()`" and
   "a cost of the visible contract", with `callback : … = implementation`
@@ -256,6 +289,38 @@ with the owner's teaching refresh.
   guarantee and a warning.
 
 - **Provenance:** work item 043 sentence-level reviews, 2026-12-01.
+
+### Older passages found by the work-item 046 reviews
+
+Partial text whose wording 046 changed only from "grant" to "exposure". The
+cold reader flagged the teaching underneath; none was rewritten, because the
+change set was a word substitution. Revisit with the partials owner's teaching
+refresh.
+
+- **`language/partials.md`, "Making a partial visible" and "Partials that use
+  other partials":** "An exposure applies from its position to the end of its
+  block, including nested blocks" seems to conflict with "A partial sees
+  another partial only when its own body exposes it". A reader cannot tell
+  whether a partial declared after an exposure, inside the same namespace,
+  inherits it; no example shows that case.
+- **`language/partials.md`, "A type author splitting their own type" and "Put
+  exposures at the top of a block":** "The type's own declarations still take
+  precedence over an exposed partial's declarations" looks inconsistent with
+  the later example where `FooWide.func` beats `MyFoo.func`; the first rule is
+  about lookup inside the type body, the second about calls outside it, and
+  neither says so. The intent-error rule is stated before its "head of block"
+  exception, and "at the head of their block" does not say whether several
+  opening declarations count.
+- **`language/partials.md`, "Naming a partial before or besides its
+  declaration":** "exact `alias partial`", "injection references", and
+  "included storage" are used before they are explained; the reader needed the
+  modules owner to follow the import-body restriction.
+- **`language/partials.md`, "Partials from another module":** the example's
+  comment states that the partial must be exported, but the member call after
+  it also depends on the member being exported, which is not shown. "A partial
+  crosses module boundaries the way a type does" makes the reader reconstruct
+  the concrete rule.
+- **Provenance:** work item 046 cold-reader review, 2026-12-10.
 
 ### `language/pointers-and-arenas.md`
 

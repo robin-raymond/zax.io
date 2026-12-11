@@ -116,7 +116,7 @@ unusual widths deliberately.
 A specialization remains open to added functions and operators. A
 [partial](partials.md) can give an integer type an operation it does not
 declare, such as `+` with a programmer type on the right, visible only where the
-partial is granted. Protected all-integer signatures stay unavailable. Because
+partial is exposed. Protected all-integer signatures stay unavailable. Because
 `Integer` and other role names are aliases, a partial on one extends whatever
 specialization that name resolves to on the current profile.
 

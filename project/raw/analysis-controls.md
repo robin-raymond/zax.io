@@ -49,7 +49,7 @@ alias, construction, or other required property. Lint suppression remains
 separate from both.
 
 The maintainer intends a later collective review of category names. The
-partial categories `grant-redirected-selection`, `injected-partial-exposure`,
+partial categories `exposure-redirected-selection`, `injected-partial-exposure`,
 `uninvoked-hook-role`, and `application-closed-storage` entered the current
 intent registry on that understanding. They avoid a `partial-` prefix because
 `partial-enum-selection` and `partial-variant-selection` already use "partial"

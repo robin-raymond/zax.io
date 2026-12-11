@@ -19,11 +19,11 @@ alive, and only then destroys the values it owns:
 ```zax
 using resources: (
   connection := connect(),
-  grant := connection.acquireGrant(),
+  permit := connection.acquirePermit(),
   auditContract(),
   sharedService
 ) {
-  performWork(connection, grant, sharedService)
+  performWork(connection, permit, sharedService)
 }
 ```
 
@@ -34,7 +34,7 @@ The resource entries evaluate once in source order. When the body exits:
 3. every disposal call finishes; and
 4. values owned by `using` are destroyed in reverse caller-visible entry order.
 
-`connection` and `grant` are named values owned by this `using`.
+`connection` and `permit` are named values owned by this `using`.
 `auditContract()` may contribute an unnamed value whose lifetime is extended
 through the body. `sharedService` is an existing place borrowed by reference;
 it may be disposed but is not destroyed by `using`.
@@ -140,15 +140,15 @@ the mapped resource destination:
 ```zax
 using (
   connection := connect(),
-  grant := acquireGrant(connection) catch failure {
+  permit := acquirePermit(connection) catch failure {
     return
   }
 ) {
-  use(connection, grant)
+  use(connection, permit)
 }
 ```
 
-If grant acquisition selects `failure`, no `grant` instance becomes enrolled,
+If permit acquisition selects `failure`, no `permit` instance becomes enrolled,
 disposed, or destroyed. The earlier `connection` entry is already enrolled, so
 the handler's outward transfer performs ordinary reverse disposal and
 destruction for `connection` before continuing.
@@ -166,9 +166,9 @@ body:
 ```zax
 using (
   connection := connect(),
-  grant := connection.acquireGrant()
+  permit := connection.acquirePermit()
 ) {
-  use(connection, grant)
+  use(connection, permit)
 }
 ```
 
@@ -293,9 +293,9 @@ Named capture selects producer results by their source-facing labels:
 ```zax
 using (
   resource:,
-  grant: = acquirePair()
+  permit: = acquirePair()
 ) {
-  use(resource, grant)
+  use(resource, permit)
 }
 ```
 
@@ -308,27 +308,27 @@ A source/destination pair gives a result another body-visible name:
 ```zax
 using (
   resource: myResource:,
-  grant: myGrant: = acquirePair()
+  permit: myPermit: = acquirePair()
 ) {
-  use(myResource, myGrant)
+  use(myResource, myPermit)
 }
 ```
 
-`resource:` and `grant:` select the producer results. `myResource:` and
-`myGrant:` introduce the caller's destinations.
+`resource:` and `permit:` select the producer results. `myResource:` and
+`myPermit:` introduce the caller's destinations.
 
 A selected result may initialize a destination with an explicit type:
 
 ```zax
 using (
   resource:,
-  grant: disposalGrant : MyCarryingGrant = acquirePair()
+  permit: disposalPermit : MyCarryingPermit = acquirePair()
 ) {
-  use(resource, disposalGrant)
+  use(resource, disposalPermit)
 }
 ```
 
-The selected `grant` result initializes `disposalGrant`. The destination's type,
+The selected `permit` result initializes `disposalPermit`. The destination's type,
 ownership, and operations determine what `using` later disposes and destroys.
 General source-first routing and typed-destination behavior are defined by
 [Zax function invocation](function-invocation.md#result-routing-groups).
@@ -339,7 +339,7 @@ declarations:
 ```zax
 using (
   myResource : Resource,
-  myGrant : Grant = acquirePair()
+  myPermit : Permit = acquirePair()
 ) {
 } // error: named using results require source-result labels
 ```
@@ -510,10 +510,10 @@ the same relative order.
 ```zax
 using (
   connection := connect(),
-  grant := connection.acquireGrant()
+  permit := connection.acquirePermit()
 ) {
   request := prepareRequest(connection)
-  send(request, grant)
+  send(request, permit)
 }
 ```
 
@@ -521,9 +521,9 @@ The observable end order is:
 
 ```text
 destroy body-local request
-dispose using entry grant
+dispose using entry permit
 dispose using entry connection
-destroy using-owned grant
+destroy using-owned permit
 destroy using-owned connection
 ```
 
@@ -814,10 +814,10 @@ Canonical formatting:
 ```zax
 using resources: (
   resource:,
-  grant: = acquirePair(),
+  permit: = acquirePair(),
   sharedService
 ) {
-  use(resource, grant, sharedService)
+  use(resource, permit, sharedService)
 }
 ```
 

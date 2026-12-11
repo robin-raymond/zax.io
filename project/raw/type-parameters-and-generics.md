@@ -476,7 +476,7 @@ categories are deferred:
 - **Generic enums** need rules for generating members from parameters.
 - **Generic partials**, meaning a partial over a generic family rather than one
   concrete type, need visibility rules. They must fit current lookup: a
-  partial granted where a use is written may contribute to what that use sees,
+  partial exposed where a use is written may contribute to what that use sees,
   but every use of the same instantiation must make the same choices.
 
 ## An exact-type specialization form
